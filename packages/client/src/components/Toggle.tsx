@@ -4,6 +4,7 @@ export function Toggle(props: {
   onLabel: string;
   offLabel: string;
   title: string;
+  disabled?: boolean;
   onToggle: () => void;
 }) {
   return (
@@ -14,6 +15,7 @@ export function Toggle(props: {
       class="context-toggle panel-context-toggle"
       classList={{ active: props.checked }}
       title={props.title}
+      disabled={props.disabled}
       onClick={() => props.onToggle()}
     >
       <span class="context-toggle-label">{props.label}</span>

@@ -1,4 +1,4 @@
-import type { CborLdMode, Representation } from '../lib/types.ts';
+import type { CborLdMode, JellyVersion, Representation } from '../lib/types.ts';
 
 const LINK_PATH = 'https://your-host/contexts/lws-notifications-v1.jsonld';
 
@@ -60,23 +60,30 @@ Transfer-Encoding: chunked`,
   },
 };
 
-const JELLY_EXCHANGE: StaticExchange = {
-  request: `GET /notifications?interval=250 HTTP/1.1
+function jellyExchange(version: JellyVersion): StaticExchange {
+  return {
+    request: `GET /notifications?interval=250&jellyVersion=${version} HTTP/1.1
 Accept: application/x-jelly-rdf`,
-  response: `HTTP/1.1 200 OK
+    response: `HTTP/1.1 200 OK
 Content-Type: application/x-jelly-rdf
 Cache-Control: no-store
 Vary: Accept
 Transfer-Encoding: chunked`,
-};
+  };
+}
 
 function selectExchange(props: {
   representation: Representation;
   inlineContext: boolean;
   cborldMode?: CborLdMode;
+  jellyVersion?: JellyVersion;
 }): { exchange: StaticExchange; label: string } {
   if (props.representation === 'jelly') {
-    return { exchange: JELLY_EXCHANGE, label: 'static example' };
+    const version = props.jellyVersion ?? '1.2';
+    return {
+      exchange: jellyExchange(version),
+      label: `static example · Jelly-RDF ${version}`,
+    };
   }
   if (props.representation === 'ndjson') {
     const mode = props.inlineContext ? 'inline' : 'link';
@@ -102,6 +109,7 @@ export function HttpExchange(props: {
   representation: Representation;
   inlineContext: boolean;
   cborldMode?: CborLdMode;
+  jellyVersion?: JellyVersion;
 }) {
   const selected = () => selectExchange(props);
 

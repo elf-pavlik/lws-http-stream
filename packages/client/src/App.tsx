@@ -14,7 +14,7 @@ import {
   formatPercent,
   sizeReduction,
 } from './lib/stats.ts';
-import type { CborLdMode } from './lib/types.ts';
+import type { CborLdMode, JellyVersion } from './lib/types.ts';
 
 const INITIAL_INTERVAL_MS = 500;
 
@@ -31,8 +31,14 @@ export default function App() {
   const cborLdMode = createMemo<CborLdMode>(() =>
     cborCustomTable() ? 'custom' : 'default',
   );
+  const [jellyVersion, setJellyVersion] = createSignal<JellyVersion>(
+    deploymentById(deploymentId()).jellyVersion,
+  );
 
   const deployment = createMemo(() => deploymentById(deploymentId()));
+  const jellyVersionToggleDisabled = createMemo(
+    () => deployment().jellyVersions.length < 2,
+  );
   // Relative URLs when the page is served by the selected deployment itself.
   const backendBaseUrl = createMemo(() => deploymentBaseUrl(deployment(), hostname));
 
@@ -80,7 +86,7 @@ export default function App() {
       baseUrl,
       intervalMs: nextInterval,
       inlineContext: false,
-      jellyVersion: deployment().jellyVersion,
+      jellyVersion: jellyVersion(),
     });
   };
 
@@ -103,6 +109,21 @@ export default function App() {
     }
   };
 
+  const toggleJellyVersion = (): void => {
+    const currentDeployment = deployment();
+    if (currentDeployment.jellyVersions.length < 2) {
+      return;
+    }
+    const nextVersion: JellyVersion = jellyVersion() === '1.2' ? '1.1' : '1.2';
+    if (!currentDeployment.jellyVersions.includes(nextVersion)) {
+      return;
+    }
+    setJellyVersion(nextVersion);
+    if (isRunning()) {
+      startAll();
+    }
+  };
+
   const stopAll = (): void => {
     ndjson.stop();
     cbor.stop();
@@ -113,7 +134,11 @@ export default function App() {
     if (id === deploymentId()) {
       return;
     }
+    const nextDeployment = deploymentById(id);
     setDeploymentId(id);
+    if (!nextDeployment.jellyVersions.includes(jellyVersion())) {
+      setJellyVersion(nextDeployment.jellyVersion);
+    }
     if (isRunning()) {
       startAll();
     }
@@ -129,13 +154,13 @@ export default function App() {
         <p class="lede">
           Start all three HTTP streams to carry the same ordered LWS notifications:
           compact NDJSON, an RFC 8742 CBOR Sequence carrying CBOR-LD with an inline
-          @context, and a length-delimited Jelly-RDF stream (1.2 on the Hono backends,
-          1.1 on Golem). The NDJSON toggle switches between link-only and inline
-          @context. The CBOR-LD toggle compares the default CBOR-LD registry entry with
-          a custom compression table that codes the context URLs and notification type
-          terms. Every byte shown below comes from the actual response bodies. Stop
-          aborts all three response streams, and a toggle change restarts all three so
-          their sequences stay aligned.
+          @context, and a length-delimited Jelly-RDF stream (1.2 by default on the Hono
+          backends, with a 1.1/1.2 toggle; Golem writes 1.1 only). The NDJSON toggle
+          switches between link-only and inline @context. The CBOR-LD toggle compares
+          the default CBOR-LD registry entry with a custom compression table that codes
+          the context URLs and notification type terms. Every byte shown below comes from
+          the actual response bodies. Stop aborts all three response streams, and a
+          toggle change restarts all three so their sequences stay aligned.
         </p>
       </header>
 
@@ -180,9 +205,10 @@ export default function App() {
           rather than production. The local option only appears on localhost. Re-start
           aborts the current responses and opens a fresh set with the current settings.
           Stop is available only while a stream is connecting or running; it aborts every
-          fetch so the server-side producers stop. Toggling NDJSON @context or the CBOR-LD
-          custom table while streams are running reopens all three with the new mode,
-          keeping the comparison aligned. Jelly-RDF has no toggle.
+          fetch so the server-side producers stop. Toggling NDJSON @context, the CBOR-LD
+          custom table, or the Jelly-RDF version while streams are running reopens all
+          three with the new mode, keeping the comparison aligned. Golem currently writes
+          Jelly-RDF 1.1 only, so its Jelly version toggle is disabled.
         </p>
       </section>
 
@@ -232,11 +258,14 @@ export default function App() {
           onToggleCborldMode={toggleCborCustomTable}
         />
         <StreamPanel
-          title={`Jelly-RDF ${deployment().jellyVersion}`}
+          title={`Jelly-RDF ${jellyVersion()}`}
           mediaType="application/x-jelly-rdf"
           session={jelly}
           counterpartIds={ndjsonIds()}
           tone="jelly"
+          jellyVersion={jellyVersion()}
+          onToggleJellyVersion={toggleJellyVersion}
+          jellyVersionToggleDisabled={jellyVersionToggleDisabled()}
         />
       </div>
 
@@ -248,8 +277,9 @@ export default function App() {
           are decoded from varint length-prefixed Protobuf frames using their explicit RDF
           Message boundaries. The CBOR-LD stream always inlines @context and uses either the
           default registry entry or the custom compression table with context URL and
-          notification type-term codes. NDJSON switches between link-only and inline @context.
-          Both reduction figures use NDJSON as the baseline:{' '}
+          notification type-term codes; Jelly-RDF can switch between 1.2 and 1.1 on Hono
+          backends. NDJSON switches between link-only and inline @context. Both reduction
+          figures use NDJSON as the baseline:{' '}
           <code>100 × (NDJSON bytes − CBOR-LD bytes) / NDJSON bytes</code>{' '}
           and <code>100 × (NDJSON bytes − Jelly bytes) / NDJSON bytes</code>. HTTP headers, the
           context document, and transport compression are excluded.
@@ -260,7 +290,7 @@ export default function App() {
               'Committed generated fixtures keep all three requests byte-comparable.',
               'The first chunk is flushed immediately; later chunks are spaced by the interval.',
               'Stopping aborts every fetch and reader, which stops each server-side producer.',
-              'Changing the NDJSON @context toggle or the CBOR-LD custom-table toggle restarts all three streams from the same fixture sequence.',
+              'Changing the NDJSON @context toggle, the CBOR-LD custom-table toggle, or the Jelly-RDF version toggle restarts all three streams from the same fixture sequence.',
               'Jelly-RDF messages are decoded to RDF/JS quads only to reconstruct the same notification fields; no RDF querying or JSON-LD expansion is performed.',
             ]}
           >

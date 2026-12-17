@@ -16,7 +16,8 @@ notification sequence:
   demo client, `application/cbor-seq`. The server can still emit plain CBOR when
   `context=link` is requested explicitly.
 - **Jelly-RDF**: length-delimited Jelly-RDF `RdfStreamFrame` messages with
-  RDF/JS quads, `application/x-jelly-rdf`; Hono defaults to 1.2 and Golem uses 1.1.
+  RDF/JS quads, `application/x-jelly-rdf`; Hono defaults to 1.2, can toggle to
+  1.1, and Golem uses 1.1 only.
 
 The NDJSON panel has a `@context` toggle controlling whether the context is
 only advertised in the HTTP `Link` header or is also inlined into every
@@ -24,7 +25,8 @@ notification. The CBOR-LD panel always inlines `@context`; its toggle compares
 CBOR-LD with the default registry entry against CBOR-LD with a custom
 compression table that codes the two context URLs and the notification/activity
 type terms. NDJSON starts in link-only mode; CBOR-LD starts with the custom table
-enabled. The Jelly panel has no toggle; it is a binary RDF stream. The SolidJS
+enabled. The Jelly panel has a 1.2/1.1 version toggle on Hono backends; Golem
+writes 1.1 only, so its toggle is disabled. The SolidJS
 client opens all three streams concurrently after you press **Start all
 streams**, decodes them incrementally, matches notifications by ID, and computes
 byte statistics from the actual response bodies. The notification lists are
@@ -584,11 +586,13 @@ This repository uses `rdfjs-jelly` 0.2.0. The Hono server writes Jelly-RDF 1.2
 delimited output, lookup compression, and namespaces. It also supports
 Jelly-RDF 1.1 (protocol version 2) through `jellyVersion=1.1`.
 
-The Golem Rust backend writes Jelly-RDF 1.1 only. The client stores the supported
-version per deployment, requests 1.2 from local/Cloudflare/Vercel and 1.1 from
-Golem, and labels the Jelly panel with the selected version. Its
+The Golem Rust backend writes Jelly-RDF 1.1 only. The client records the
+supported versions per deployment: local/Cloudflare/Vercel support both 1.2 and
+1.1 and expose a Jelly version toggle, while Golem supports only 1.1 and disables
+the toggle. The panel title and illustrative request show the selected version,
+and toggling restarts all three streams so their sequences stay aligned. The
 `rdfjs-jelly/browser` parser accepts Jelly-RDF 1.0 through 1.2, so the same parser
-handles both backends.
+handles both versions and backends.
 
 The media type and delimited framing are the same across versions; the stream's
 version tag identifies the protocol version.
@@ -622,24 +626,25 @@ const decoded = response.body.pipeThrough(countedBytes).pipeThrough(parser);
 ```
 
 `StreamParser` handles Jelly-RDF 1.0 through 1.2, varint length prefixes, and
-frames split across arbitrary transport reads. The client requests 1.2 from Hono
-backends and 1.1 from Golem; the parser detects the version from the stream
-options. The reader groups emitted `MessageQuad` entries by `messageCounter`;
+frames split across arbitrary transport reads. The client defaults to 1.2 on
+Hono backends and allows toggling to 1.1; Golem requests 1.1 only. The parser
+detects the version from the stream options. The reader groups emitted
+`MessageQuad` entries by `messageCounter`;
 each complete logical message becomes one decoded notification. For Jelly-RDF
 1.2, messages may span or share frames, so message boundaries do not depend on
 HTTP chunks or frame boundaries. No assumption is made that HTTP chunks align
 with Jelly frames.
 
-The Jelly panel has no toggle. Its response has no JSON-LD context `Link`
-relation and does not depend on the NDJSON/CBOR context mode or CBOR-LD registry
-mode.
+The Jelly panel's only toggle selects Jelly-RDF 1.2 or 1.1 (when the backend
+supports both). Its response has no JSON-LD context `Link` relation and does not
+depend on the NDJSON/CBOR context mode or CBOR-LD registry mode.
 
 ## Client statistics
 
 Each panel displays an illustrative HTTP request and response-header snippet
 before its decoded notification list. The snippet follows that panel's
-link-only/inline mode and, for CBOR-LD, its default/custom registry mode; the
-live values below it are computed from the stream.
+link-only/inline mode, the CBOR-LD default/custom registry mode, and the
+Jelly-RDF version; the live values below it are computed from the stream.
 
 For each stream the client reports:
 
@@ -917,7 +922,8 @@ Coverage includes:
 - Plain-CBOR and CBOR-LD encode/decode round-trips, including custom registry table round-trips and size reduction
 - Jelly-RDF 1.2 message encoding, length-delimited framing, and RDF/JS decoding
 - Jelly-RDF 1.2 default and 1.1 selection through `jellyVersion`
-- Per-deployment Jelly version selection (Hono 1.2, Golem 1.1)
+- Per-deployment Jelly version support: Hono defaults to 1.2 with a 1.1/1.2
+  toggle; Golem exposes 1.1 only
 - Jelly-RDF 1.1 decoding for streams from the Golem Rust backend
 - Link-only and inline-context behavior for NDJSON and CBOR
 - CBOR-LD `cborld=default|custom` selection, validation, and round-trip
@@ -946,10 +952,12 @@ Coverage includes:
   gRPC envelope is added. The Hono server writes Jelly-RDF 1.2 (protocol
   version 3) by default with explicit RDF Messages and flushes each
   notification's frame immediately; `jellyVersion=1.1` selects protocol version
-  2. The Golem Rust backend always writes Jelly-RDF 1.1. The client requests the
-  version advertised by each deployment, and its parser accepts both.
-- Jelly has no toggle and no JSON-LD context `Link` relation. Its RDF mapping is
-  a simple deterministic projection of the notification envelope, activity,
+  2. The Golem Rust backend always writes Jelly-RDF 1.1. The client toggles
+  between 1.2 and 1.1 on Hono backends, disables the toggle on Golem, and its
+  parser accepts both.
+- Jelly has a 1.2/1.1 version toggle on Hono backends (disabled on Golem, which
+  writes 1.1 only) and no JSON-LD context `Link` relation. Its RDF mapping is a
+  simple deterministic projection of the notification envelope, activity,
   object, and published fields. The demo CBOR-LD panel always inlines `@context`
   and toggles between the default registry entry and the custom compression
   table; plain CBOR remains available through the API with `context=link`.

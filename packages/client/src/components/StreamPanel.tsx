@@ -3,7 +3,7 @@ import { HttpExchange } from './HttpExchange.tsx';
 import { NotificationList } from './NotificationList.tsx';
 import { Statistics } from './Statistics.tsx';
 import { Toggle } from './Toggle.tsx';
-import type { CborLdMode } from '../lib/types.ts';
+import type { CborLdMode, JellyVersion } from '../lib/types.ts';
 import type { StreamSession } from '../lib/session.ts';
 
 export function StreamPanel(props: {
@@ -16,6 +16,9 @@ export function StreamPanel(props: {
   onToggleContext?: () => void;
   cborldMode?: CborLdMode;
   onToggleCborldMode?: () => void;
+  jellyVersion?: JellyVersion;
+  onToggleJellyVersion?: () => void;
+  jellyVersionToggleDisabled?: boolean;
 }) {
   return (
     <section class={`panel panel-${props.tone}`}>
@@ -45,6 +48,21 @@ export function StreamPanel(props: {
               onToggle={props.onToggleCborldMode}
             />
           ) : null}
+          {props.jellyVersion !== undefined && props.onToggleJellyVersion ? (
+            <Toggle
+              checked={props.jellyVersion === '1.2'}
+              label="version"
+              onLabel="1.2"
+              offLabel="1.1"
+              disabled={props.jellyVersionToggleDisabled}
+              title={
+                props.jellyVersionToggleDisabled
+                  ? 'This backend writes Jelly-RDF 1.1 only'
+                  : 'Toggles Jelly-RDF between 1.2 and 1.1 and, while streams are running, restarts all three'
+              }
+              onToggle={props.onToggleJellyVersion}
+            />
+          ) : null}
           <span class="encoding-badge">{props.tone === 'ndjson' ? 'text' : 'binary'}</span>
         </div>
       </header>
@@ -55,6 +73,7 @@ export function StreamPanel(props: {
         representation={props.session.representation}
         inlineContext={props.inlineContext ?? false}
         cborldMode={props.cborldMode}
+        jellyVersion={props.jellyVersion}
       />
 
       <NotificationList

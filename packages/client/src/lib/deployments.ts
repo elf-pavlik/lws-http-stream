@@ -13,8 +13,10 @@ export interface Deployment {
    */
   baseUrl: string;
   description: string;
-  /** Jelly-RDF version this backend writes. */
+  /** Default Jelly-RDF version this backend writes. */
   jellyVersion: JellyVersion;
+  /** Jelly-RDF versions this backend can emit. */
+  jellyVersions: readonly JellyVersion[];
 }
 
 export const HONO_DEPLOYMENTS: readonly Deployment[] = [
@@ -24,6 +26,7 @@ export const HONO_DEPLOYMENTS: readonly Deployment[] = [
     baseUrl: '',
     description: 'Local Hono server through the Vite proxy',
     jellyVersion: '1.2',
+    jellyVersions: ['1.1', '1.2'],
   },
   {
     id: 'cloudflare',
@@ -31,6 +34,7 @@ export const HONO_DEPLOYMENTS: readonly Deployment[] = [
     baseUrl: 'https://cbor-ld-stream-demo.elf-pavlik.workers.dev',
     description: 'Hono on Cloudflare Workers',
     jellyVersion: '1.2',
+    jellyVersions: ['1.1', '1.2'],
   },
   {
     id: 'vercel',
@@ -38,6 +42,7 @@ export const HONO_DEPLOYMENTS: readonly Deployment[] = [
     baseUrl: 'https://lws-http-stream.vercel.app',
     description: 'Hono on Vercel Functions',
     jellyVersion: '1.2',
+    jellyVersions: ['1.1', '1.2'],
   },
 ];
 
@@ -48,6 +53,7 @@ export const GOLEM_DEPLOYMENTS: readonly Deployment[] = [
     baseUrl: 'https://lws-http-stream.apps.golem.cloud',
     description: 'Rust HTTP router on Golem Cloud (WebAssembly)',
     jellyVersion: '1.1',
+    jellyVersions: ['1.1'],
   },
 ];
 
