@@ -17,6 +17,7 @@
     "dev": "node --watch adapters/node.ts",
     "start": "node adapters/node.ts",
     "generate:fixtures": "node scripts/generate-fixtures.ts",
+    "measure:cborld": "node scripts/measure-cborld-registry.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

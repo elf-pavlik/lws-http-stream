@@ -1,5 +1,9 @@
-export function ContextToggle(props: {
+export function Toggle(props: {
   checked: boolean;
+  label: string;
+  onLabel: string;
+  offLabel: string;
+  title: string;
   onToggle: () => void;
 }) {
   return (
@@ -9,15 +13,15 @@ export function ContextToggle(props: {
       aria-checked={props.checked}
       class="context-toggle panel-context-toggle"
       classList={{ active: props.checked }}
-      title="Toggles @context and, while streams are running, restarts all three"
+      title={props.title}
       onClick={() => props.onToggle()}
     >
-      <span class="context-toggle-label">@context</span>
+      <span class="context-toggle-label">{props.label}</span>
       <span class="toggle-switch" aria-hidden="true">
         <span class="toggle-knob" />
       </span>
       <span class="context-toggle-state">
-        {props.checked ? 'inline' : 'link only'}
+        {props.checked ? props.onLabel : props.offLabel}
       </span>
     </button>
   );

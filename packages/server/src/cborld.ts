@@ -1,13 +1,20 @@
 import { decode as cborldDecode, encode as cborldEncode } from '@digitalbazaar/cborld';
 import type { DocumentLoader } from '@digitalbazaar/cborld';
 import { createContextDocumentLoader, withInlineContext } from './context.ts';
+import {
+  CBORLD_DEFAULT_REGISTRY_ENTRY_ID,
+  DEFAULT_CBORLD_MODE,
+  customCborLdTypeTableLoader,
+  registryEntryIdForCborLdMode,
+} from './cborld-registry.ts';
+import type { CborLdMode } from './cborld-registry.ts';
 import type { LwsNotification } from './notifications.ts';
 
 /**
  * Registry entry 1 is the CBOR-LD 1.0 default registry. A non-zero registry
  * entry enables payload compression in @digitalbazaar/cborld.
  */
-export const CBORLD_REGISTRY_ENTRY_ID = 1;
+export const CBORLD_REGISTRY_ENTRY_ID = CBORLD_DEFAULT_REGISTRY_ENTRY_ID;
 
 export function toCborLdDocument(notification: LwsNotification): Record<string, unknown> {
   return withInlineContext(notification);
@@ -15,16 +22,19 @@ export function toCborLdDocument(notification: LwsNotification): Record<string, 
 
 /**
  * CBOR-LD compression for the inline-context mode. The context value is part
- * of the encoded document; the HTTP Link context is not consulted.
+ * of the encoded document; the HTTP Link context is not consulted. The mode
+ * selects registry entry 1 (default) or the custom LWS notifications table.
  */
 export async function encodeCborLdNotification(
   notification: LwsNotification,
+  mode: CborLdMode = DEFAULT_CBORLD_MODE,
 ): Promise<Uint8Array> {
   const bytes = await cborldEncode({
     jsonldDocument: toCborLdDocument(notification),
     documentLoader: createContextDocumentLoader(),
     format: 'cbor-ld-1.0',
-    registryEntryId: CBORLD_REGISTRY_ENTRY_ID,
+    registryEntryId: registryEntryIdForCborLdMode(mode),
+    typeTableLoader: mode === 'custom' ? customCborLdTypeTableLoader : undefined,
   });
 
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
@@ -41,6 +51,7 @@ export async function decodeCborLdItem(
   return cborldDecode({
     cborldBytes,
     documentLoader,
+    typeTableLoader: customCborLdTypeTableLoader,
   });
 }
 

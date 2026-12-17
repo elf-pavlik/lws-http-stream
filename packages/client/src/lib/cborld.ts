@@ -1,6 +1,7 @@
 import { decode as cborldDecode } from '@digitalbazaar/cborld';
 import type { DocumentLoader } from '@digitalbazaar/cborld';
 import cachedContexts from '../../../server/fixtures/contexts/cached-context.json' with { type: 'json' };
+import { customCborLdTypeTableLoader } from '../../../server/src/cborld-registry.ts';
 
 /**
  * cborld needs the resolved documents behind the public context URL array.
@@ -29,5 +30,6 @@ export async function decodeCborLdItem(
   return cborldDecode({
     cborldBytes: item,
     documentLoader: cachedContextLoader,
+    typeTableLoader: customCborLdTypeTableLoader,
   });
 }

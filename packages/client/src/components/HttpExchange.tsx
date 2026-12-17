@@ -1,100 +1,124 @@
-import type { Representation } from '../lib/types.ts';
+import type { CborLdMode, Representation } from '../lib/types.ts';
 
 const LINK_PATH = 'https://your-host/contexts/lws-notifications-v1.jsonld';
 
-const EXCHANGES: Record<
-  Representation,
-  Record<'link' | 'inline', { request: string; response: string }>
-> = {
-  ndjson: {
-    link: {
-      request: `GET /notifications?interval=250&context=link HTTP/1.1
+interface StaticExchange {
+  request: string;
+  response: string;
+}
+
+const NDJSON_EXCHANGES: Record<'link' | 'inline', StaticExchange> = {
+  link: {
+    request: `GET /notifications?interval=250&context=link HTTP/1.1
 Accept: application/x-ndjson`,
-      response: `HTTP/1.1 200 OK
+    response: `HTTP/1.1 200 OK
 Content-Type: application/x-ndjson
 Link: <${LINK_PATH}>; rel="http://www.w3.org/ns/json-ld#context"; type="application/ld+json"
 Cache-Control: no-store
 Vary: Accept
 Transfer-Encoding: chunked`,
-    },
-    inline: {
-      request: `GET /notifications?interval=250&context=inline HTTP/1.1
+  },
+  inline: {
+    request: `GET /notifications?interval=250&context=inline HTTP/1.1
 Accept: application/x-ndjson`,
-      response: `HTTP/1.1 200 OK
+    response: `HTTP/1.1 200 OK
 Content-Type: application/x-ndjson
 Cache-Control: no-store
 Vary: Accept
 Transfer-Encoding: chunked`,
-    },
-  },
-  'cbor-seq': {
-    link: {
-      request: `GET /notifications?interval=250&context=link HTTP/1.1
-Accept: application/cbor-seq`,
-      response: `HTTP/1.1 200 OK
-Content-Type: application/cbor-seq
-Link: <${LINK_PATH}>; rel="http://www.w3.org/ns/json-ld#context"; type="application/ld+json"
-Cache-Control: no-store
-Vary: Accept
-Transfer-Encoding: chunked`,
-    },
-    inline: {
-      request: `GET /notifications?interval=250&context=inline HTTP/1.1
-Accept: application/cbor-seq`,
-      response: `HTTP/1.1 200 OK
-Content-Type: application/cbor-seq
-Cache-Control: no-store
-Vary: Accept
-Transfer-Encoding: chunked`,
-    },
-  },
-  jelly: {
-    link: {
-      request: `GET /notifications?interval=250 HTTP/1.1
-Accept: application/x-jelly-rdf`,
-      response: `HTTP/1.1 200 OK
-Content-Type: application/x-jelly-rdf
-Cache-Control: no-store
-Vary: Accept
-Transfer-Encoding: chunked`,
-    },
-    inline: {
-      request: `GET /notifications?interval=250 HTTP/1.1
-Accept: application/x-jelly-rdf`,
-      response: `HTTP/1.1 200 OK
-Content-Type: application/x-jelly-rdf
-Cache-Control: no-store
-Vary: Accept
-Transfer-Encoding: chunked`,
-    },
   },
 };
+
+const CBOR_EXCHANGES: Record<'plain' | CborLdMode, StaticExchange> = {
+  plain: {
+    request: `GET /notifications?interval=250&context=link HTTP/1.1
+Accept: application/cbor-seq`,
+    response: `HTTP/1.1 200 OK
+Content-Type: application/cbor-seq
+Link: <${LINK_PATH}>; rel="http://www.w3.org/ns/json-ld#context"; type="application/ld+json"
+Cache-Control: no-store
+Vary: Accept
+Transfer-Encoding: chunked`,
+  },
+  default: {
+    request: `GET /notifications?interval=250&context=inline&cborld=default HTTP/1.1
+Accept: application/cbor-seq`,
+    response: `HTTP/1.1 200 OK
+Content-Type: application/cbor-seq
+Cache-Control: no-store
+Vary: Accept
+Transfer-Encoding: chunked`,
+  },
+  custom: {
+    request: `GET /notifications?interval=250&context=inline&cborld=custom HTTP/1.1
+Accept: application/cbor-seq`,
+    response: `HTTP/1.1 200 OK
+Content-Type: application/cbor-seq
+Cache-Control: no-store
+Vary: Accept
+Transfer-Encoding: chunked`,
+  },
+};
+
+const JELLY_EXCHANGE: StaticExchange = {
+  request: `GET /notifications?interval=250 HTTP/1.1
+Accept: application/x-jelly-rdf`,
+  response: `HTTP/1.1 200 OK
+Content-Type: application/x-jelly-rdf
+Cache-Control: no-store
+Vary: Accept
+Transfer-Encoding: chunked`,
+};
+
+function selectExchange(props: {
+  representation: Representation;
+  inlineContext: boolean;
+  cborldMode?: CborLdMode;
+}): { exchange: StaticExchange; label: string } {
+  if (props.representation === 'jelly') {
+    return { exchange: JELLY_EXCHANGE, label: 'static example' };
+  }
+  if (props.representation === 'ndjson') {
+    const mode = props.inlineContext ? 'inline' : 'link';
+    return {
+      exchange: NDJSON_EXCHANGES[mode],
+      label: `static example · ${props.inlineContext ? 'inline context' : 'link-only'}`,
+    };
+  }
+  if (!props.inlineContext) {
+    return {
+      exchange: CBOR_EXCHANGES.plain,
+      label: 'static example · plain CBOR · link-only',
+    };
+  }
+  const mode = props.cborldMode ?? 'default';
+  return {
+    exchange: CBOR_EXCHANGES[mode],
+    label: `static example · CBOR-LD · ${mode === 'custom' ? 'custom' : 'default'} compression table`,
+  };
+}
 
 export function HttpExchange(props: {
   representation: Representation;
   inlineContext: boolean;
+  cborldMode?: CborLdMode;
 }) {
-  const exchange = () =>
-    EXCHANGES[props.representation][props.inlineContext ? 'inline' : 'link'];
+  const selected = () => selectExchange(props);
 
   return (
     <section class="http-exchange" aria-label="Illustrative HTTP exchange">
       <div class="http-exchange-heading">
         <span>Illustrative HTTP exchange</span>
-        <span>
-          {props.representation === 'jelly'
-            ? 'static example'
-            : `static example · ${props.inlineContext ? 'inline context' : 'link-only'}`}
-        </span>
+        <span>{selected().label}</span>
       </div>
       <div class="http-exchange-grid">
         <div>
           <span class="http-label">Request</span>
-          <pre><code>{exchange().request}</code></pre>
+          <pre><code>{selected().exchange.request}</code></pre>
         </div>
         <div>
           <span class="http-label">Response headers</span>
-          <pre><code>{exchange().response}</code></pre>
+          <pre><code>{selected().exchange.response}</code></pre>
         </div>
       </div>
     </section>

@@ -12,6 +12,9 @@ declare module '@digitalbazaar/cborld' {
     documentLoader: DocumentLoader;
     format?: 'cbor-ld-1.0' | 'legacy-range' | 'legacy-singleton';
     registryEntryId?: number;
+    typeTableLoader?: (options: {
+      registryEntryId: number;
+    }) => Promise<Map<unknown, unknown> | undefined>;
     diagnose?: (message: string) => void;
   }
 

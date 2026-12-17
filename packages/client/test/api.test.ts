@@ -92,6 +92,33 @@ describe('notification URLs', () => {
     ).toBe('/notifications?interval=250&jellyVersion=1.2');
   });
 
+  it('adds the CBOR-LD registry mode for cbor-seq requests', () => {
+    expect(
+      notificationsUrl({
+        intervalMs: 250,
+        inlineContext: true,
+        representation: 'cbor-seq',
+        cborldMode: 'custom',
+      }),
+    ).toBe('/notifications?interval=250&context=inline&cborld=custom');
+    expect(
+      notificationsUrl({
+        intervalMs: 250,
+        inlineContext: true,
+        representation: 'cbor-seq',
+        cborldMode: 'default',
+      }),
+    ).toBe('/notifications?interval=250&context=inline&cborld=default');
+    expect(
+      notificationsUrl({
+        intervalMs: 250,
+        inlineContext: false,
+        representation: 'ndjson',
+        cborldMode: 'custom',
+      }),
+    ).toBe('/notifications?interval=250&context=link');
+  });
+
   it('prefixes the selected deployment base URL', () => {
     expect(
       notificationsUrl({

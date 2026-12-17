@@ -1,5 +1,6 @@
 export type Representation = 'ndjson' | 'cbor-seq' | 'jelly';
 export type JellyVersion = '1.1' | '1.2';
+export type CborLdMode = 'default' | 'custom';
 
 export interface LwsActivityObject {
   id: string;

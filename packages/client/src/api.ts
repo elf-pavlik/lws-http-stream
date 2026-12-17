@@ -1,4 +1,4 @@
-import type { JellyVersion, Representation } from './lib/types.ts';
+import type { CborLdMode, JellyVersion, Representation } from './lib/types.ts';
 
 export const MEDIA_TYPES: Readonly<Record<Representation, string>> = {
   ndjson: 'application/x-ndjson',
@@ -12,6 +12,7 @@ export interface StreamRequestOptions {
   baseUrl: string;
   intervalMs: number;
   inlineContext: boolean;
+  cborldMode?: CborLdMode;
   jellyVersion?: JellyVersion;
   signal: AbortSignal;
 }
@@ -21,6 +22,7 @@ export function notificationsUrl(options: {
   intervalMs: number;
   inlineContext: boolean;
   representation?: Representation;
+  cborldMode?: CborLdMode;
   jellyVersion?: JellyVersion;
 }): string {
   const params = new URLSearchParams({
@@ -32,6 +34,9 @@ export function notificationsUrl(options: {
     }
   } else {
     params.set('context', options.inlineContext ? 'inline' : 'link');
+    if (options.representation === 'cbor-seq' && options.cborldMode !== undefined) {
+      params.set('cborld', options.cborldMode);
+    }
   }
   const path = `/notifications?${params.toString()}`;
   const baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');

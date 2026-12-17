@@ -1,6 +1,12 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { CBORLD_REGISTRY_ENTRY_ID } from './cborld.ts';
+import {
+  CBORLD_CUSTOM_REGISTRY_ENTRY_ID,
+  CBORLD_DEFAULT_REGISTRY_ENTRY_ID,
+  CBORLD_MODES,
+  DEFAULT_CBORLD_MODE,
+} from './cborld-registry.ts';
+import type { CborLdMode } from './cborld-registry.ts';
 import {
   LWS_CONTEXT_DOCUMENT,
   LWS_CONTEXT_PATH,
@@ -49,7 +55,12 @@ export function createApp(options: AppOptions = {}): Hono {
         defaultContextMode: DEFAULT_CONTEXT_MODE,
         jellyVersions: JELLY_VERSIONS,
         defaultJellyVersion: DEFAULT_JELLY_VERSION,
-        cborldRegistryEntryId: CBORLD_REGISTRY_ENTRY_ID,
+        cborldModes: CBORLD_MODES,
+        defaultCborLdMode: DEFAULT_CBORLD_MODE,
+        cborldRegistryEntryIds: {
+          default: CBORLD_DEFAULT_REGISTRY_ENTRY_ID,
+          custom: CBORLD_CUSTOM_REGISTRY_ENTRY_ID,
+        },
       },
       200,
       {
@@ -121,12 +132,20 @@ export function createApp(options: AppOptions = {}): Hono {
       return invalidJellyVersion(c);
     }
 
+    const cborldMode = negotiation.representation === 'cbor-seq'
+      ? parseCborLdMode(c.req.query('cborld'))
+      : undefined;
+    if (cborldMode === null) {
+      return invalidCborLdMode(c);
+    }
+
     const notifications = notificationFixtures;
 
     const body = createNotificationStream({
       notifications,
       representation: negotiation.representation,
       inlineContext: !isJelly && contextMode === 'inline',
+      cborldMode: cborldMode ?? undefined,
       intervalMs,
       jellyVersion,
       count: count ?? Number.POSITIVE_INFINITY,
@@ -242,6 +261,15 @@ function parseJellyVersion(raw: string | undefined): JellyVersion | null {
     : null;
 }
 
+function parseCborLdMode(raw: string | undefined): CborLdMode | null {
+  if (raw === undefined) {
+    return DEFAULT_CBORLD_MODE;
+  }
+  return (CBORLD_MODES as readonly string[]).includes(raw)
+    ? (raw as CborLdMode)
+    : null;
+}
+
 function invalidJellyVersion(c: Context): Response {
   return c.json(
     {
@@ -249,6 +277,22 @@ function invalidJellyVersion(c: Context): Response {
       parameter: 'jellyVersion',
       message: '"jellyVersion" must be "1.1" or "1.2".',
       allowed: JELLY_VERSIONS,
+    },
+    400,
+    {
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    },
+  );
+}
+
+function invalidCborLdMode(c: Context): Response {
+  return c.json(
+    {
+      error: 'invalid_query',
+      parameter: 'cborld',
+      message: '"cborld" must be "default" or "custom".',
+      allowed: CBORLD_MODES,
     },
     400,
     {

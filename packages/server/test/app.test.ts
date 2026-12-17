@@ -185,6 +185,37 @@ describe('notification endpoint — inline-context mode', () => {
     expect(cborDocuments).toEqual(ndjsonDocuments);
   });
 
+  it('compares default and custom CBOR-LD compression tables', async () => {
+    const count = notificationFixtures.length;
+    const [defaultResponse, customResponse] = await Promise.all([
+      request(
+        `/notifications?count=${count}&interval=0&context=inline&cborld=default`,
+        'application/cbor-seq',
+      ),
+      request(
+        `/notifications?count=${count}&interval=0&context=inline&cborld=custom`,
+        'application/cbor-seq',
+      ),
+    ]);
+
+    const defaultBytes = new Uint8Array(await defaultResponse.arrayBuffer());
+    const customBytes = new Uint8Array(await customResponse.arrayBuffer());
+    expect(customBytes.byteLength).toBeLessThan(defaultBytes.byteLength);
+
+    for (const bytes of [defaultBytes, customBytes]) {
+      const items = splitCborSequence(bytes);
+      expect(items).toHaveLength(count);
+      const decoded = [];
+      for (const item of items) {
+        expect(Array.from(item.subarray(0, 3))).toEqual([0xd9, 0xcb, 0x1d]);
+        const document = await decodeCborLdItem(item);
+        expect(document['@context']).toEqual(LWS_CONTEXT_VALUE);
+        decoded.push(stripContext(document));
+      }
+      expect(decoded).toEqual(notificationFixtures);
+    }
+  });
+
   it('includes the Link context relation only in link-only mode', async () => {
     const [linkOnly, inline] = await Promise.all([
       request('/notifications?count=1&interval=0', 'application/x-ndjson'),
@@ -238,6 +269,19 @@ describe('request validation and routes', () => {
     }
   });
 
+  it('rejects an unsupported CBOR-LD registry mode', async () => {
+    const response = await request(
+      '/notifications?count=1&interval=0&context=inline&cborld=bogus',
+      'application/cbor-seq',
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: 'invalid_query',
+      parameter: 'cborld',
+      allowed: ['default', 'custom'],
+    });
+  });
+
   it('repeats the fixture sequence for longer streams', async () => {
     const response = await request('/notifications?count=10&interval=0', 'application/x-ndjson');
     const documents = parseNdjson(await response.text());
@@ -267,7 +311,12 @@ describe('context and health routes', () => {
       defaultContextMode: 'link',
       jellyVersions: ['1.1', '1.2'],
       defaultJellyVersion: '1.2',
-      cborldRegistryEntryId: 1,
+      cborldModes: ['default', 'custom'],
+      defaultCborLdMode: 'default',
+      cborldRegistryEntryIds: {
+        default: 1,
+        custom: 1000,
+      },
     });
   });
 });

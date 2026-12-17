@@ -8,6 +8,7 @@ import {
   stripContext,
   toCborLdDocument,
 } from '../src/cborld.ts';
+import { CBORLD_CUSTOM_REGISTRY_ENTRY_ID } from '../src/cborld-registry.ts';
 import {
   ACTIVITYSTREAMS_CONTEXT_URL,
   CACHED_CONTEXT_DOCUMENTS,
@@ -26,6 +27,31 @@ describe('CBOR encodings', () => {
 
     expect(Array.from(bytes.subarray(0, 3))).toEqual([0xd9, 0xcb, 0x1d]);
     expect(bytes.length).toBeGreaterThan(10);
+  });
+
+  it('round-trips custom-table CBOR-LD with the inline context', async () => {
+    for (const notification of notificationFixtures) {
+      const bytes = await encodeCborLdNotification(notification, 'custom');
+      expect(Array.from(bytes.subarray(0, 3))).toEqual([0xd9, 0xcb, 0x1d]);
+      const decoded = await decodeCborLdItem(bytes);
+      expect(decoded['@context']).toEqual(LWS_CONTEXT_VALUE);
+      expect(stripContext(decoded)).toEqual(notification);
+    }
+  });
+
+  it('reduces CBOR-LD bytes with the custom compression table', async () => {
+    let defaultTotal = 0;
+    let customTotal = 0;
+    for (const notification of notificationFixtures) {
+      const defaultBytes = await encodeCborLdNotification(notification, 'default');
+      const customBytes = await encodeCborLdNotification(notification, 'custom');
+      defaultTotal += defaultBytes.length;
+      customTotal += customBytes.length;
+      expect(customBytes.length).toBeLessThan(defaultBytes.length);
+    }
+    expect(CBORLD_CUSTOM_REGISTRY_ENTRY_ID).toBe(1000);
+    expect(defaultTotal).toBe(2097);
+    expect(customTotal).toBe(1577);
   });
 
   it('round-trips CBOR-LD with the self-contained inline context', async () => {

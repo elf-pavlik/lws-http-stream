@@ -12,21 +12,25 @@ notifications over HTTP, comparing three representations of the same ordered
 notification sequence:
 
 - **NDJSON**: one compact JSON document per line, `application/x-ndjson`.
-- **CBOR Sequence**: plain CBOR items in link-only mode, or compressed CBOR-LD
-  items when `@context` is inlined, `application/cbor-seq`.
+- **CBOR-LD Sequence**: compressed CBOR-LD items with `@context` inlined in the
+  demo client, `application/cbor-seq`. The server can still emit plain CBOR when
+  `context=link` is requested explicitly.
 - **Jelly-RDF**: length-delimited Jelly-RDF `RdfStreamFrame` messages with
   RDF/JS quads, `application/x-jelly-rdf`; Hono defaults to 1.2 and Golem uses 1.1.
 
-Each NDJSON/CBOR panel has its own `@context` toggle controlling whether the
-context is only advertised in the HTTP `Link` header or is also inlined into
-every notification. NDJSON starts in link-only mode; CBOR starts with the
-context inlined. The Jelly panel has no context toggle; it is a binary RDF
-stream. The SolidJS client opens all three streams concurrently after you press
-**Start all streams**, decodes them incrementally, matches notifications by ID,
-and computes byte statistics from the actual response bodies. The notification
-lists are virtualized, so only the visible rows are mounted. The Jelly panel
-reconstructs notifications from decoded RDF/JS quads for display; no RDF
-querying or JSON-LD expansion is performed.
+The NDJSON panel has a `@context` toggle controlling whether the context is
+only advertised in the HTTP `Link` header or is also inlined into every
+notification. The CBOR-LD panel always inlines `@context`; its toggle compares
+CBOR-LD with the default registry entry against CBOR-LD with a custom
+compression table that codes the two context URLs and the notification/activity
+type terms. NDJSON starts in link-only mode; CBOR-LD starts with the custom table
+enabled. The Jelly panel has no toggle; it is a binary RDF stream. The SolidJS
+client opens all three streams concurrently after you press **Start all
+streams**, decodes them incrementally, matches notifications by ID, and computes
+byte statistics from the actual response bodies. The notification lists are
+virtualized, so only the visible rows are mounted. The Jelly panel reconstructs
+notifications from decoded RDF/JS quads for display; no RDF querying or JSON-LD
+expansion is performed.
 
 The server is shared TypeScript using Web-standard `Request`, `Response`,
 `ReadableStream`, and `Uint8Array` APIs. It runs directly on Node.js with native
@@ -80,10 +84,10 @@ and Vercel (`*.vercel.app`) deployments the matching backend is preselected and
 called through the same origin, so preview URLs use their own functions instead
 of production. Switching while streams are running restarts all three against
 the selected deployment. While a stream is running, the start button becomes **Re-start all
-streams**, and **Stop all streams** aborts every response body. The NDJSON and
-CBOR panels each have their own `@context` toggle; toggling either one restarts
-all three streams so their sequences stay aligned. The Jelly stream is
-independent of the context mode.
+streams**, and **Stop all streams** aborts every response body. The NDJSON
+`@context` toggle and the CBOR-LD custom-table toggle each restart all three
+streams so their sequences stay aligned. The Jelly stream is independent of
+these modes.
 
 ### Get all three representations with curl
 
@@ -94,9 +98,9 @@ With `npm run dev` running, use the Vite proxy origin:
 curl -i 'http://localhost:5173/notifications?count=3&interval=0' \
   -H 'Accept: application/x-ndjson'
 
-# CBOR Sequence: save the body, print headers, inspect the first bytes
+# CBOR-LD Sequence with the custom compression table
 curl -sS -D /tmp/cbor-seq.headers \
-  'http://localhost:5173/notifications?count=3&interval=0' \
+  'http://localhost:5173/notifications?count=3&interval=0&context=inline&cborld=custom' \
   -H 'Accept: application/cbor-seq' \
   -o /tmp/cbor-seq.bin
 cat /tmp/cbor-seq.headers
@@ -136,7 +140,9 @@ as the Node server. All three representations work:
 
 - `application/x-ndjson` → NDJSON
 - `application/cbor-seq` → CBOR-LD (`context=inline`) or plain CBOR
-  (`context=link`), using [spruceid/cbor-ld](https://github.com/spruceid/cbor-ld)
+  (`context=link`), using [spruceid/cbor-ld](https://github.com/spruceid/cbor-ld).
+  The Golem backend does not yet implement the `cborld=custom` compression table;
+  it always serves its default CBOR-LD table.
 - `application/x-jelly-rdf` → length-delimited Jelly-RDF frames
 
 The Jelly writer uses the Jelly-RDF protobuf schema from the Jelly-RDF project
@@ -263,6 +269,7 @@ separately behind the same origin.
 | `count` | omitted (infinite) | 1–100 | Optional finite number of notifications; the fixture sequence repeats |
 | `interval` | `250` | 0–5000 ms | Delay between notifications |
 | `context` | `link` | `link` or `inline` | NDJSON/CBOR only; ignored for Jelly |
+| `cborld` | `default` | `default` or `custom` | CBOR-LD only (`context=inline`); selects registry entry 1 or the custom notifications table. Golem ignores it for now |
 | `jellyVersion` | `1.2` | `1.1` or `1.2` | Jelly only; selects the Jelly-RDF protocol version. Hono supports both; Golem always writes 1.1 |
 
 Content negotiation:
@@ -270,7 +277,7 @@ Content negotiation:
 | `Accept` | Response |
 |---|---|
 | `application/x-ndjson` | NDJSON stream |
-| `application/cbor-seq` | RFC 8742 CBOR Sequence (plain CBOR or CBOR-LD, depending on `context`) |
+| `application/cbor-seq` | RFC 8742 CBOR Sequence: plain CBOR with `context=link`, or CBOR-LD with `context=inline` and the selected `cborld` registry mode |
 | `application/x-jelly-rdf` | Length-delimited Jelly-RDF stream; 1.2 by default, 1.1 with `jellyVersion=1.1`. The Golem backend always emits 1.1 |
 | missing / empty | NDJSON (documented default) |
 | `*/*` or `application/*` | NDJSON unless quality values select another representation |
@@ -305,7 +312,8 @@ producer.
 
 ### `GET /health`
 
-Returns service, representation, context-mode, and Jelly-version metadata.
+Returns service, representation, context-mode, CBOR-LD registry-mode, and
+Jelly-version metadata, including the default/custom registry entry IDs.
 
 ### `GET /contexts/lws-notifications-v1.jsonld`
 
@@ -347,11 +355,14 @@ serves `packages/client/dist`, with API rewrites to `api/*`.
 │   │   │   └── contexts/
 │   │   │       ├── lws-notifications-v1.json  # public URL array
 │   │   │       └── cached-context.json         # cborld resolver cache
-│   │   ├── scripts/generate-fixtures.ts
+│   │   ├── scripts/
+│   │   │   ├── generate-fixtures.ts
+│   │   │   └── measure-cborld-registry.ts
 │   │   └── src/
 │   │       ├── app.ts
 │   │       ├── cbor-sequence.ts
 │   │       ├── cbor.ts
+│   │       ├── cborld-registry.ts
 │   │       ├── cborld.ts
 │   │       ├── context.ts
 │   │       ├── jelly.ts
@@ -375,11 +386,11 @@ serves `packages/client/dist`, with API rewrites to `api/*`.
 │       ├── src/
 │       │   ├── api.ts
 │       │   ├── components/
-│       │   │   ├── ContextToggle.tsx
 │       │   │   ├── HttpExchange.tsx
 │       │   │   ├── NotificationList.tsx
 │       │   │   ├── Statistics.tsx
-│       │   │   └── StreamPanel.tsx
+│       │   │   ├── StreamPanel.tsx
+│       │   │   └── Toggle.tsx
 │       │   ├── lib/
 │       │   │   ├── cbor.ts
 │       │   │   ├── cborSequence.ts
@@ -403,14 +414,15 @@ serves `packages/client/dist`, with API rewrites to `api/*`.
 ## Context and encoding modes
 
 The endpoint supports two context modes for NDJSON and CBOR, controlled by the
-`context` query parameter. The server default is `link`; the client's CBOR panel
-starts with `inline` enabled, while the NDJSON panel starts in link-only mode.
-Jelly-RDF ignores this parameter and is always a binary RDF stream.
+`context` query parameter. The server default is `link`; the demo client's
+CBOR-LD panel always requests `inline` with `cborld=default` or `cborld=custom`,
+while the NDJSON panel starts in link-only mode. Jelly-RDF ignores this parameter
+and is always a binary RDF stream.
 
 | Mode | Query | Link context relation | NDJSON | CBOR Sequence |
 |---|---|---|---|---|
 | Link-only (server default) | `context=link` | included | no inlined `@context` | plain CBOR, no CBOR-LD tag, no `@context` |
-| Inline | `context=inline` | omitted | `@context` in every line | CBOR-LD with `@context` in every item |
+| Inline | `context=inline` | omitted | `@context` in every line | CBOR-LD with `@context` in every item; `cborld=default` or `cborld=custom` selects the registry entry |
 
 In link-only mode the response includes:
 
@@ -433,8 +445,9 @@ place the context is advertised.
 - NDJSON lines are plain compact JSON.
 - CBOR items are produced by the plain-CBOR encoder in `src/cbor.ts` using
   `cborg.encode(notification)`. They have no CBOR-LD tag and no context.
-- The client decodes the plain CBOR items with `cborg` and treats the result as
-  plain JSON. It parses the Link header for display only.
+- When plain CBOR is requested through the API, the client decodes the items
+  with `cborg` and treats the result as plain JSON. It parses the Link header
+  for display only.
 
 ### Inline-context mode (`context=inline`)
 
@@ -468,14 +481,46 @@ Every notification in both NDJSON and CBOR representations includes the public U
 Only inline-context mode uses `@digitalbazaar/cborld`, with:
 
 - `format: 'cbor-ld-1.0'` (default, tag `0xcb1d`)
-- `registryEntryId: 1` (the default registry, with compression enabled)
 - a document loader backed by `cached-context.json`
+- `cborld=default`: `registryEntryId: 1` (the default registry, with compression
+  enabled)
+- `cborld=custom`: placeholder `registryEntryId: 1000`, resolved through a
+  `typeTableLoader` backed by `packages/server/src/cborld-registry.ts`
+
+The custom compression table contains:
+
+```yaml
+compressionTable:
+  - type: context
+    table:
+      1: https://www.w3.org/ns/lws/v1
+      2: https://www.w3.org/ns/activitystreams
+  - type: url
+    table:
+      1: Notification
+      2: DataResource
+      3: Create
+      4: Update
+      5: Delete
+      6: Move
+```
+
+The context URL codes account for nearly all of the size reduction. The type
+terms are already compressed through context-derived term IDs in `cbor-ld-1.0`,
+so registering them does not change the encoded size, but they are valid entries
+in the prospective registry record. The server and client both resolve registry
+entry 1000 through the same loader; other registry entry IDs are treated as
+unknown by that loader. Link-only mode does not use cborld at all; it emits plain
+CBOR.
+
+Run the standalone comparison script to reproduce the sizes:
+
+```bash
+npm run measure:cborld
+```
 
 The public `@context` array is carried inside each CBOR-LD item. cborld resolves
-the two URLs through the cached document loader to perform compression. Link-only
-mode does not use cborld at all; it emits plain CBOR. A production deployment
-could register context codes and a custom term table to reduce inline-mode
-bytes further, at the cost of distributing registry metadata.
+the two URLs through the cached document loader to perform compression.
 
 ### NDJSON framing
 
@@ -494,13 +539,15 @@ back-to-back with no delimiter, length prefix, enclosing array, or
 self-described CBOR tag. That concatenation is an RFC 8742 CBOR Sequence.
 
 - Link-only mode: plain `cborg.encode(notification)` items.
-- Inline mode: tagged CBOR-LD 1.0 items.
+- Inline mode: tagged CBOR-LD 1.0 items using the default or custom registry
+  mode.
 
 The client frames the sequence incrementally with `cborg.decodeFirst()`, using
 tag decoders for CBOR-LD 1.0 tag `51997` and the legacy CBOR-LD tags. It then
 passes the exact item bytes to the mode-appropriate decoder: `cborg` for plain
-CBOR or `@digitalbazaar/cborld` for inline-context CBOR-LD. This works even when
-an item is split across arbitrary transport chunks.
+CBOR or `@digitalbazaar/cborld` for inline-context CBOR-LD, always providing the
+custom `typeTableLoader` so default and custom registry items decode. This works
+even when an item is split across arbitrary transport chunks.
 
 ## Jelly-RDF streaming
 
@@ -583,14 +630,16 @@ each complete logical message becomes one decoded notification. For Jelly-RDF
 HTTP chunks or frame boundaries. No assumption is made that HTTP chunks align
 with Jelly frames.
 
-The Jelly panel has no `@context` toggle. Its response has no JSON-LD context
-`Link` relation and does not depend on the NDJSON/CBOR context mode.
+The Jelly panel has no toggle. Its response has no JSON-LD context `Link`
+relation and does not depend on the NDJSON/CBOR context mode or CBOR-LD registry
+mode.
 
 ## Client statistics
 
 Each panel displays an illustrative HTTP request and response-header snippet
 before its decoded notification list. The snippet follows that panel's
-link-only/inline mode; the live values below it are computed from the stream.
+link-only/inline mode and, for CBOR-LD, its default/custom registry mode; the
+live values below it are computed from the stream.
 
 For each stream the client reports:
 
@@ -604,14 +653,14 @@ For each stream the client reports:
 The comparison headlines use NDJSON as the baseline:
 
 ```text
-CBOR reduction:  100 × (NDJSON bytes − CBOR bytes) / NDJSON bytes
-Jelly reduction: 100 × (NDJSON bytes − Jelly bytes) / NDJSON bytes
+CBOR-LD reduction: 100 × (NDJSON bytes − CBOR-LD bytes) / NDJSON bytes
+Jelly reduction:   100 × (NDJSON bytes − Jelly bytes) / NDJSON bytes
 ```
 
 The context document, cached context data, and HTTP headers are not included.
 When inline mode is active for NDJSON/CBOR, the inlined `@context` array is part
 of those response bodies and is counted. The Jelly body is independent of the
-context toggle. The client matches notifications by top-level `id` across all
+context and CBOR-LD registry toggles. The client matches notifications by top-level `id` across all
 three streams. The summary shows a running notification count plus the
 independent per-stream counts.
 
@@ -630,25 +679,27 @@ With `count=8`, one run produced:
 | NDJSON | 3,272 | 409.0 B |
 | Plain CBOR Sequence | 2,896 | 362.0 B |
 | Jelly-RDF 1.2 | 2,411 | 301.4 B |
-| CBOR reduction | | **11.5%** |
+| Plain CBOR reduction | | **11.5%** |
 | Jelly reduction | | **26.3%** |
 
-**Inline-context mode**
+**Inline-context mode (demo client CBOR-LD)</**
 
 | Representation | Body bytes | Average |
 |---|---:|---:|
 | NDJSON | 3,944 | 493.0 B |
-| CBOR-LD Sequence | 2,097 | 262.1 B |
+| CBOR-LD Sequence — default registry | 2,097 | 262.1 B |
+| CBOR-LD Sequence — custom table (entry 1000) | 1,577 | 197.1 B |
 | Jelly-RDF 1.2 | 2,411 | 301.4 B |
-| CBOR reduction | | **46.8%** |
+| CBOR-LD reduction — default | | **46.8%** |
+| CBOR-LD reduction — custom | | **60.0%** |
 | Jelly reduction | | **38.9%** |
 
 These totals use the generated fixture file in this repository. The
 representations carry fixed-length UUIDs and six-character cuid2 segments, so
 rerunning the fixture generator does not change their size. The public context
 array is fixed and the payloads do not depend on the host name. Jelly is
-independent of the context toggle, so its size is identical in both tables; its
-reduction percentage changes with the NDJSON baseline. Timing depends on machine
+independent of the context and CBOR-LD registry toggles, so its size is identical
+in both tables; its reduction percentage changes with the NDJSON baseline. Timing depends on machine
 and network; the first-item figure in particular is not a benchmark. Always
 measure the deployment being evaluated.
 
@@ -679,6 +730,7 @@ the generator only when you intentionally want new random identifiers.
 |---|---|
 | `npm run dev` | Start Node server and Vite client together |
 | `npm run generate:fixtures` | Regenerate notification IDs and paths, and sync the Golem fixtures |
+| `npm run measure:cborld` | Compare CBOR-LD registry/table variants on the fixtures |
 | `npm run dev:server` | `node --watch` the TypeScript server |
 | `npm run dev:client` | Start Vite |
 | `npm run build` | Build client and type-check server + client + root API |
@@ -862,12 +914,13 @@ Coverage includes:
 - Accept parsing, quality values, wildcards, defaults, and 406 responses
 - NDJSON one-object-per-line framing and byte counts
 - CBOR Sequence concatenation and exact item boundaries
-- Plain-CBOR and CBOR-LD encode/decode round-trips
+- Plain-CBOR and CBOR-LD encode/decode round-trips, including custom registry table round-trips and size reduction
 - Jelly-RDF 1.2 message encoding, length-delimited framing, and RDF/JS decoding
 - Jelly-RDF 1.2 default and 1.1 selection through `jellyVersion`
 - Per-deployment Jelly version selection (Hono 1.2, Golem 1.1)
 - Jelly-RDF 1.1 decoding for streams from the Golem Rust backend
 - Link-only and inline-context behavior for NDJSON and CBOR
+- CBOR-LD `cborld=default|custom` selection, validation, and round-trip
 - Logical equivalence and ordering across all three representations
 - Public context URL array and cached-context resolution
 - Context Link parsing for display only
@@ -876,8 +929,8 @@ Coverage includes:
   paths
 - Chunk-boundary robustness: NDJSON, plain CBOR, CBOR-LD, and Jelly-RDF 1.2
   messages fed one byte at a time
-- Incremental plain-CBOR, CBOR-LD, and Jelly-RDF decoding through the client
-  readers
+- Incremental plain-CBOR, default/custom CBOR-LD, and Jelly-RDF decoding through
+  the client readers
 - Size-reduction and average-byte calculations
 - Client reader cancellation with `AbortController`
 - Server stream cancellation on request abort
@@ -895,9 +948,11 @@ Coverage includes:
   notification's frame immediately; `jellyVersion=1.1` selects protocol version
   2. The Golem Rust backend always writes Jelly-RDF 1.1. The client requests the
   version advertised by each deployment, and its parser accepts both.
-- Jelly has no `@context` toggle and no JSON-LD context `Link` relation. Its RDF
-  mapping is a simple deterministic projection of the notification envelope,
-  activity, object, and published fields.
+- Jelly has no toggle and no JSON-LD context `Link` relation. Its RDF mapping is
+  a simple deterministic projection of the notification envelope, activity,
+  object, and published fields. The demo CBOR-LD panel always inlines `@context`
+  and toggles between the default registry entry and the custom compression
+  table; plain CBOR remains available through the API with `context=link`.
 - The fixture generator uses `crypto.randomUUID()` for UUID URNs and
   `@paralleldrive/cuid2` with `length: 6` for flat storage paths. Generation is
   a one-time authoring step; the committed JSON keeps all three representations
@@ -915,9 +970,10 @@ Coverage includes:
   display when present but never fetches or resolves it.
 - cborld requires resolved context documents behind those URLs. The server
   imports them from `cached-context.json`; the client bundles the same data as
-  opaque decode-cache input. The client treats decoded items as plain JSON, uses
-  the cache only for decompression, and strips `@context` before display and
-  comparison.
+  opaque decode-cache input. Both sides share the custom registry table loader
+  from `packages/server/src/cborld-registry.ts`. The client treats decoded items
+  as plain JSON, uses the cache only for decompression, and strips `@context`
+  before display and comparison.
 - The server emits one encoded item per stream chunk. TCP/HTTP framing and
   serverless platform buffering may regroup chunks in transit; the client
   readers are explicitly chunk-boundary independent.

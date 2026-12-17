@@ -57,6 +57,17 @@ assert.deepEqual(Array.from(inlineBody.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
 assert.equal(inlineResponse.headers.get('link'), null);
 log(`  inline CBOR-LD body: ${inlineBody.byteLength} bytes`);
 
+const customResponse = await notificationsEntry.fetch(
+  new Request(`${origin}/api/notifications?count=2&interval=0&context=inline&cborld=custom`, {
+    headers: { Accept: 'application/cbor-seq' },
+  }),
+);
+const customBody = new Uint8Array(await customResponse.arrayBuffer());
+assert.deepEqual(Array.from(customBody.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
+assert.equal(customResponse.headers.get('link'), null);
+assert.ok(customBody.byteLength < inlineBody.byteLength);
+log(`  custom-table CBOR-LD body: ${customBody.byteLength} bytes`);
+
 const jellyResponse = await notificationsEntry.fetch(
   new Request(`${origin}/api/notifications?count=2&interval=0`, {
     headers: { Accept: 'application/x-jelly-rdf' },

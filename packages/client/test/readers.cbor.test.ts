@@ -3,6 +3,10 @@ import * as cborg from 'cborg';
 import { encode as encodeCborLd } from '@digitalbazaar/cborld';
 import cachedContexts from '../../server/fixtures/contexts/cached-context.json' with { type: 'json' };
 import contextDocument from '../../server/fixtures/contexts/lws-notifications-v1.json' with { type: 'json' };
+import {
+  CBORLD_CUSTOM_REGISTRY_ENTRY_ID,
+  customCborLdTypeTableLoader,
+} from '../../server/src/cborld-registry.ts';
 import { decodePlainCborItem } from '../src/lib/cbor.ts';
 import { decodeCborLdItem } from '../src/lib/cborld.ts';
 import { readCborSequenceStream } from '../src/lib/readers.ts';
@@ -36,7 +40,7 @@ const notifications: LwsNotification[] = [1, 2, 3].map(index => ({
   },
 }));
 
-async function makeCborLdSequence(): Promise<{
+async function makeCborLdSequence(mode: 'default' | 'custom' = 'default'): Promise<{
   sequence: Uint8Array;
   itemLengths: number[];
 }> {
@@ -46,7 +50,8 @@ async function makeCborLdSequence(): Promise<{
       await encodeCborLd({
         jsonldDocument: { '@context': contextValue, ...notification },
         documentLoader,
-        registryEntryId: 1,
+        registryEntryId: mode === 'custom' ? CBORLD_CUSTOM_REGISTRY_ENTRY_ID : 1,
+        typeTableLoader: mode === 'custom' ? customCborLdTypeTableLoader : undefined,
       }),
     );
   }
@@ -140,6 +145,34 @@ describe('incremental CBOR Sequence decoding', () => {
       expect(lastBytes).toBe(sequence.byteLength);
     },
   );
+
+  it.each([1, 2, 3, 5, 8, 13, 64, 4096])(
+    'decodes custom-table CBOR-LD items split into %i-byte chunks',
+    async chunkSize => {
+      const { sequence, itemLengths } = await makeCborLdSequence('custom');
+      const { received, lastBytes } = await collect(
+        sequence,
+        chunkSize,
+        async item => {
+          const document = await decodeCborLdItem(item);
+          const { '@context': _context, ...logical } = document;
+          return logical;
+        },
+      );
+
+      expect(received.map(item => item.notification)).toEqual(notifications);
+      expect(received.map(item => item.bytes)).toEqual(itemLengths);
+      expect(lastBytes).toBe(sequence.byteLength);
+    },
+  );
+
+  it('custom compression table produces a smaller CBOR-LD sequence', async () => {
+    const defaultSequence = await makeCborLdSequence('default');
+    const customSequence = await makeCborLdSequence('custom');
+    expect(customSequence.sequence.byteLength).toBeLessThan(
+      defaultSequence.sequence.byteLength,
+    );
+  });
 
   it.each([1, 2, 3, 5, 8, 13, 64, 4096])(
     'decodes plain CBOR items split into %i-byte chunks',

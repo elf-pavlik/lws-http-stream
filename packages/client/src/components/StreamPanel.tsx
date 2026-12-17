@@ -1,8 +1,9 @@
 import { Show } from 'solid-js';
-import { ContextToggle } from './ContextToggle.tsx';
 import { HttpExchange } from './HttpExchange.tsx';
 import { NotificationList } from './NotificationList.tsx';
 import { Statistics } from './Statistics.tsx';
+import { Toggle } from './Toggle.tsx';
+import type { CborLdMode } from '../lib/types.ts';
 import type { StreamSession } from '../lib/session.ts';
 
 export function StreamPanel(props: {
@@ -13,6 +14,8 @@ export function StreamPanel(props: {
   tone: 'ndjson' | 'cbor' | 'jelly';
   inlineContext?: boolean;
   onToggleContext?: () => void;
+  cborldMode?: CborLdMode;
+  onToggleCborldMode?: () => void;
 }) {
   return (
     <section class={`panel panel-${props.tone}`}>
@@ -23,9 +26,23 @@ export function StreamPanel(props: {
         </div>
         <div class="panel-actions">
           {props.inlineContext !== undefined && props.onToggleContext ? (
-            <ContextToggle
+            <Toggle
               checked={props.inlineContext}
+              label="@context"
+              onLabel="inline"
+              offLabel="link only"
+              title="Toggles @context and, while streams are running, restarts all three"
               onToggle={props.onToggleContext}
+            />
+          ) : null}
+          {props.cborldMode !== undefined && props.onToggleCborldMode ? (
+            <Toggle
+              checked={props.cborldMode === 'custom'}
+              label="custom table"
+              onLabel="custom"
+              offLabel="default"
+              title="Toggles the CBOR-LD custom compression table and, while streams are running, restarts all three"
+              onToggle={props.onToggleCborldMode}
             />
           ) : null}
           <span class="encoding-badge">{props.tone === 'ndjson' ? 'text' : 'binary'}</span>
@@ -37,6 +54,7 @@ export function StreamPanel(props: {
       <HttpExchange
         representation={props.session.representation}
         inlineContext={props.inlineContext ?? false}
+        cborldMode={props.cborldMode}
       />
 
       <NotificationList

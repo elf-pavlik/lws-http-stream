@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, createMemo, createSignal } from 'solid-js';
 import { DeploymentPicker } from './components/DeploymentPicker.tsx';
 import { StreamPanel } from './components/StreamPanel.tsx';
 import {
@@ -14,6 +14,7 @@ import {
   formatPercent,
   sizeReduction,
 } from './lib/stats.ts';
+import type { CborLdMode } from './lib/types.ts';
 
 const INITIAL_INTERVAL_MS = 500;
 
@@ -26,7 +27,10 @@ export default function App() {
     detected?.id ?? 'cloudflare',
   );
   const [ndjsonInlineContext, setNdjsonInlineContext] = createSignal(false);
-  const [cborInlineContext, setCborInlineContext] = createSignal(true);
+  const [cborCustomTable, setCborCustomTable] = createSignal(true);
+  const cborLdMode = createMemo<CborLdMode>(() =>
+    cborCustomTable() ? 'custom' : 'default',
+  );
 
   const deployment = createMemo(() => deploymentById(deploymentId()));
   // Relative URLs when the page is served by the selected deployment itself.
@@ -57,12 +61,6 @@ export default function App() {
     sizeReduction(ndjson.stats().bytesReceived, jelly.stats().bytesReceived),
   );
 
-  const sharedContext = createMemo(() => {
-    const left = ndjson.stats().contextUrl;
-    const right = cbor.stats().contextUrl;
-    return left !== null && left === right ? left : null;
-  });
-
   const startAll = (): void => {
     const nextInterval = clamp(Math.round(intervalMs()), 0, 5000);
     setIntervalMs(nextInterval);
@@ -75,7 +73,8 @@ export default function App() {
     cbor.start({
       baseUrl,
       intervalMs: nextInterval,
-      inlineContext: cborInlineContext(),
+      inlineContext: true,
+      cborldMode: cborLdMode(),
     });
     jelly.start({
       baseUrl,
@@ -97,8 +96,8 @@ export default function App() {
     }
   };
 
-  const toggleCborContext = (): void => {
-    setCborInlineContext(value => !value);
+  const toggleCborCustomTable = (): void => {
+    setCborCustomTable(value => !value);
     if (isRunning()) {
       startAll();
     }
@@ -125,16 +124,18 @@ export default function App() {
       <header class="hero">
         <div class="eyebrow">Linked Web Storage · streaming notifications</div>
         <h1>
-          NDJSON <span>vs.</span> CBOR <span>vs.</span> Jelly
+          NDJSON <span>vs.</span> CBOR-LD <span>vs.</span> Jelly
         </h1>
         <p class="lede">
           Start all three HTTP streams to carry the same ordered LWS notifications:
-          compact NDJSON, an RFC 8742 CBOR Sequence, and a length-delimited Jelly-RDF
-          stream (1.2 on the Hono backends, 1.1 on Golem). With @context off the CBOR
-          items are plain CBOR; with @context on they
-          are compressed CBOR-LD. Every byte shown below comes from the actual response
-          bodies. Stop aborts all three response streams, and a context change restarts
-          all three so their sequences stay aligned.
+          compact NDJSON, an RFC 8742 CBOR Sequence carrying CBOR-LD with an inline
+          @context, and a length-delimited Jelly-RDF stream (1.2 on the Hono backends,
+          1.1 on Golem). The NDJSON toggle switches between link-only and inline
+          @context. The CBOR-LD toggle compares the default CBOR-LD registry entry with
+          a custom compression table that codes the context URLs and notification type
+          terms. Every byte shown below comes from the actual response bodies. Stop
+          aborts all three response streams, and a toggle change restarts all three so
+          their sequences stay aligned.
         </p>
       </header>
 
@@ -179,9 +180,9 @@ export default function App() {
           rather than production. The local option only appears on localhost. Re-start
           aborts the current responses and opens a fresh set with the current settings.
           Stop is available only while a stream is connecting or running; it aborts every
-          fetch so the server-side producers stop. Toggling @context while streams are
-          running reopens all three with the new mode, keeping the comparison aligned.
-          Jelly-RDF has no context toggle.
+          fetch so the server-side producers stop. Toggling NDJSON @context or the CBOR-LD
+          custom table while streams are running reopens all three with the new mode,
+          keeping the comparison aligned. Jelly-RDF has no toggle.
         </p>
       </section>
 
@@ -190,14 +191,18 @@ export default function App() {
           <span>Count</span>
           <strong>{ndjson.items().length}</strong>
           <small>
-            {ndjson.items().length} NDJSON · {cbor.items().length} CBOR ·{' '}
+            {ndjson.items().length} NDJSON · {cbor.items().length} CBOR-LD ·{' '}
             {jelly.items().length} Jelly
           </small>
         </div>
         <div class="summary-card summary-reduction">
-          <span>CBOR vs NDJSON</span>
+          <span>CBOR-LD vs NDJSON</span>
           <strong>{formatPercent(cborReduction())}</strong>
-          <small>plain CBOR or CBOR-LD, depending on the @context toggle</small>
+          <small>
+            {cborCustomTable()
+              ? 'custom compression table'
+              : 'default registry entry (no custom table)'}
+          </small>
         </div>
         <div class="summary-card summary-jelly">
           <span>Jelly vs NDJSON</span>
@@ -205,17 +210,6 @@ export default function App() {
           <small>size reduction using NDJSON as baseline</small>
         </div>
       </section>
-
-      <Show when={sharedContext()}>
-        {contextUrl => (
-          <div class="context-banner">
-            <span>NDJSON and CBOR advertise the same response-level context:</span>
-            <a href={contextUrl()} target="_blank" rel="noreferrer">
-              {contextUrl()}
-            </a>
-          </div>
-        )}
-      </Show>
 
       <div class="panels">
         <StreamPanel
@@ -228,13 +222,14 @@ export default function App() {
           onToggleContext={toggleNdjsonContext}
         />
         <StreamPanel
-          title="CBOR Sequence"
+          title="CBOR-LD Sequence"
           mediaType="application/cbor-seq"
           session={cbor}
           counterpartIds={ndjsonIds()}
           tone="cbor"
-          inlineContext={cborInlineContext()}
-          onToggleContext={toggleCborContext}
+          inlineContext={true}
+          cborldMode={cborLdMode()}
+          onToggleCborldMode={toggleCborCustomTable}
         />
         <StreamPanel
           title={`Jelly-RDF ${deployment().jellyVersion}`}
@@ -251,9 +246,11 @@ export default function App() {
           Each stream is read independently with a streaming reader. NDJSON is split on LF bytes;
           CBOR items are framed incrementally according to RFC 8742; Jelly-RDF messages
           are decoded from varint length-prefixed Protobuf frames using their explicit RDF
-          Message boundaries. Off mode uses plain CBOR and link-only context;
-          on mode inlines the context and uses CBOR-LD compression. Both reduction figures use
-          NDJSON as the baseline: <code>100 × (NDJSON bytes − CBOR bytes) / NDJSON bytes</code>{' '}
+          Message boundaries. The CBOR-LD stream always inlines @context and uses either the
+          default registry entry or the custom compression table with context URL and
+          notification type-term codes. NDJSON switches between link-only and inline @context.
+          Both reduction figures use NDJSON as the baseline:{' '}
+          <code>100 × (NDJSON bytes − CBOR-LD bytes) / NDJSON bytes</code>{' '}
           and <code>100 × (NDJSON bytes − Jelly bytes) / NDJSON bytes</code>. HTTP headers, the
           context document, and transport compression are excluded.
         </p>
@@ -263,7 +260,7 @@ export default function App() {
               'Committed generated fixtures keep all three requests byte-comparable.',
               'The first chunk is flushed immediately; later chunks are spaced by the interval.',
               'Stopping aborts every fetch and reader, which stops each server-side producer.',
-              'Changing either @context toggle restarts all three streams from the same fixture sequence.',
+              'Changing the NDJSON @context toggle or the CBOR-LD custom-table toggle restarts all three streams from the same fixture sequence.',
               'Jelly-RDF messages are decoded to RDF/JS quads only to reconstruct the same notification fields; no RDF querying or JSON-LD expansion is performed.',
             ]}
           >

@@ -63,13 +63,26 @@ try {
   assert.ok((await cbor.arrayBuffer()).byteLength > 10);
 
   const inline = await notifications.fetch(
-    new Request(`${origin}/api/notifications?count=2&interval=0&context=inline`, {
+    new Request(`${origin}/api/notifications?count=2&interval=0&context=inline&cborld=default`, {
       headers: { Accept: 'application/cbor-seq' },
     }),
   );
   assert.equal(inline.status, 200);
   assert.equal(inline.headers.get('link'), null);
-  assert.ok((await inline.arrayBuffer()).byteLength > 10);
+  const inlineBytes = new Uint8Array(await inline.arrayBuffer());
+  assert.ok(inlineBytes.byteLength > 10);
+  assert.deepEqual(Array.from(inlineBytes.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
+
+  const custom = await notifications.fetch(
+    new Request(`${origin}/api/notifications?count=2&interval=0&context=inline&cborld=custom`, {
+      headers: { Accept: 'application/cbor-seq' },
+    }),
+  );
+  assert.equal(custom.status, 200);
+  assert.equal(custom.headers.get('link'), null);
+  const customBytes = new Uint8Array(await custom.arrayBuffer());
+  assert.deepEqual(Array.from(customBytes.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
+  assert.ok(customBytes.byteLength < inlineBytes.byteLength);
 
   const jelly = await notifications.fetch(
     new Request(`${origin}/api/notifications?count=2&interval=0`, {
@@ -88,7 +101,9 @@ try {
 
   console.log('Vercel production build smoke test passed.');
   console.log(`  NDJSON: ${ndjson.headers.get('content-type')}`);
-  console.log(`  CBOR: ${cbor.headers.get('content-type')}`);
+  console.log(
+    `  CBOR-LD: ${inlineBytes.byteLength} default bytes, ${customBytes.byteLength} custom-table bytes`,
+  );
   console.log(`  Jelly: ${jellyBytes.byteLength} bytes, ${messages.length} frames`);
 } finally {
   await rm(outputDir, { recursive: true, force: true });

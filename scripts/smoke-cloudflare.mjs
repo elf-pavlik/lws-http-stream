@@ -125,11 +125,14 @@ async function checkStreams() {
   assert.ok(cborBytes.byteLength > 10);
   assert.notDeepEqual(Array.from(cborBytes.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
 
-  const [inlineNdjson, inlineCbor] = await Promise.all([
+  const [inlineNdjson, inlineCbor, customCbor] = await Promise.all([
     fetch(`${origin}/notifications?count=2&interval=0&context=inline`, {
       headers: { Accept: 'application/x-ndjson' },
     }),
-    fetch(`${origin}/notifications?count=2&interval=0&context=inline`, {
+    fetch(`${origin}/notifications?count=2&interval=0&context=inline&cborld=default`, {
+      headers: { Accept: 'application/cbor-seq' },
+    }),
+    fetch(`${origin}/notifications?count=2&interval=0&context=inline&cborld=custom`, {
       headers: { Accept: 'application/cbor-seq' },
     }),
   ]);
@@ -138,6 +141,10 @@ async function checkStreams() {
   const inlineCborBytes = new Uint8Array(await inlineCbor.arrayBuffer());
   assert.deepEqual(Array.from(inlineCborBytes.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
   assert.equal(inlineCbor.headers.get('link'), null);
+  const customCborBytes = new Uint8Array(await customCbor.arrayBuffer());
+  assert.deepEqual(Array.from(customCborBytes.subarray(0, 3)), [0xd9, 0xcb, 0x1d]);
+  assert.equal(customCbor.headers.get('link'), null);
+  assert.ok(customCborBytes.byteLength < inlineCborBytes.byteLength);
 
   assert.equal(jelly.status, 200);
   assert.equal(jelly.headers.get('content-type'), 'application/x-jelly-rdf');
@@ -153,8 +160,8 @@ async function checkStreams() {
 
   console.log(
     `Cloudflare streams: ${ndjsonBytes.byteLength} NDJSON bytes, ` +
-      `${cborBytes.byteLength} plain CBOR bytes, ${inlineCborBytes.byteLength} inline CBOR-LD bytes, ` +
-      `${jellyBytes.byteLength} Jelly bytes`,
+      `${cborBytes.byteLength} plain CBOR bytes, ${inlineCborBytes.byteLength} default CBOR-LD bytes, ` +
+      `${customCborBytes.byteLength} custom CBOR-LD bytes, ${jellyBytes.byteLength} Jelly bytes`,
   );
 }
 

@@ -1,5 +1,6 @@
 import { encodePlainCborNotification } from './cbor.ts';
 import { encodeCborLdNotification } from './cborld.ts';
+import type { CborLdMode } from './cborld-registry.ts';
 import { createJellyNotificationEncoder } from './jelly.ts';
 import type { JellyVersion } from './jelly.ts';
 import { withInlineContext } from './context.ts';
@@ -17,6 +18,8 @@ export interface NotificationStreamOptions {
   notifications: readonly LwsNotification[];
   representation: Representation;
   inlineContext: boolean;
+  /** CBOR-LD registry mode; only used for inline-context CBOR. */
+  cborldMode?: CborLdMode;
   intervalMs: number;
   /** Jelly-RDF protocol version. Defaults to 1.2 in the encoder. */
   jellyVersion?: JellyVersion;
@@ -38,6 +41,7 @@ export function createNotificationStream(
     notifications,
     representation,
     inlineContext,
+    cborldMode,
     intervalMs,
     jellyVersion,
     signal,
@@ -134,7 +138,7 @@ export function createNotificationStream(
                         inlineContext ? withInlineContext(notification) : notification,
                       )
                     : inlineContext
-                      ? await encodeCborLdNotification(notification)
+                      ? await encodeCborLdNotification(notification, cborldMode)
                       : encodePlainCborNotification(notification),
                 ];
 
