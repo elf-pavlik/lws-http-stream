@@ -1375,6 +1375,7 @@ dependencies = [
  "cbor-ld",
  "ciborium",
  "golem-rust",
+ "iref",
  "json-ld",
  "log",
  "prost",

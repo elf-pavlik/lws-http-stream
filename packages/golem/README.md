@@ -16,7 +16,7 @@ The Rust router uses:
 
 | Component | Domain | What it serves |
 |---|---|---|
-| `lws-http-stream:rust-main` | `127.0.0.1:8787` | NDJSON, plain CBOR Sequence, CBOR-LD, Jelly-RDF |
+| `lws-http-stream:rust-main` | `127.0.0.1:8787` | NDJSON, plain CBOR Sequence, CBOR-LD (default/custom), Jelly-RDF 1.2/1.1 |
 
 Routes:
 
@@ -28,8 +28,10 @@ Routes:
 | other matches | 404 |
 
 `application/cbor-seq` uses CBOR-LD when `context=inline` and plain CBOR when
-`context=link`. `application/x-jelly-rdf` returns length-delimited Jelly-RDF
-frames.
+`context=link`. With `context=inline`, `cborld=default` selects registry entry 1
+and `cborld=custom` selects the custom LWS notifications table (entry 1000).
+`application/x-jelly-rdf` returns length-delimited Jelly-RDF frames and honours
+`jellyVersion=1.2` (default) or `jellyVersion=1.1`.
 
 ## Why a custom HTTP router?
 
@@ -47,7 +49,13 @@ type, and byte stream directly.
   server are embedded in the component. An in-memory `json_ld::Loader`
   implements resolution without network access or the agent filesystem.
 - Plain CBOR: `ciborium` serializes the notification object with text keys.
-- The client's default CBOR mode is inline, so the UI exercises CBOR-LD.
+- CBOR-LD envelope: the component uses `cbor-ld`'s `Encoder` directly with custom
+  `Tables`, then wraps the payload in the CBOR-LD 1.0 tag (`0xcb1d`) array
+  `[registryEntryId, payload]`. Registry entry `1000` codes the two context URLs;
+  the notification type terms are already compressed through context-derived
+  term IDs.
+- The client's default CBOR mode is inline, so the UI exercises CBOR-LD and the
+  custom compression table.
 - `rust/vendor/tokio-stub` exists only because `cbor-ld` declares tokio for its
   optional CLI. Its library code never uses tokio, and the stub keeps
   `rt-multi-thread` out of the `wasm32-wasip2` build.
@@ -58,15 +66,18 @@ type, and byte stream directly.
   [Jelly-RDF/jelly-protobuf](https://github.com/Jelly-RDF/jelly-protobuf), the
   same schema used by `jelly_rs`.
 - Upstream `jelly_rs` currently implements deserialization only. The Rust
-  component therefore supplies the missing **row-layout protocol version 2**
-  writer in `rust/src/jelly.rs`: flat quads, one delimited frame per
-  notification, name/datatype lookup tables, and no prefix table.
+  component therefore supplies both writers in `rust/src/jelly.rs`:
+  - **Jelly-RDF 1.1 / protocol version 2**: row layout, flat quads, one delimited
+    frame per notification, name/datatype lookup tables, no prefix table.
+  - **Jelly-RDF 1.2 / protocol version 3**: column layout with persistent
+    name/datatype lookup tables, explicit RDF Message boundaries in
+    `message_lengths`, one delimited frame per notification, and no prefix or
+    run-length layouts.
 - The RDF mapping matches `packages/server/src/jelly.ts` so the client can
   reconstruct the same notification objects.
-- The client requests `jellyVersion=1.1` for the Golem deployment. The router
-  ignores that query parameter and always emits protocol version 2.
-- The generated output was validated with `jelly_rs`'s `FrameReader` /
-  `Deserializer` and with the client's `rdfjs-jelly` browser parser.
+- The router honours `jellyVersion=1.2` (default) and `jellyVersion=1.1`.
+- The generated output was validated with the client's `rdfjs-jelly` browser
+  parser.
 - `build.rs` compiles the proto with prost and a vendored `protoc`, so no system
   protobuf compiler is required.
 

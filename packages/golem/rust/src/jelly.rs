@@ -4,8 +4,9 @@ use prost::Message as _;
 use serde_json::Value as Json;
 
 use crate::proto::{
-    LogicalStreamType, PhysicalStreamType, RdfDatatypeEntry, RdfDefaultGraph, RdfIri, RdfLiteral,
-    RdfNameEntry, RdfQuad, RdfStreamFrame, RdfStreamOptions, RdfStreamRow,
+    LogicalStreamType, PhysicalStreamType, RdfColumn, RdfColumnBatch, RdfDatatypeEntry,
+    RdfDefaultGraph, RdfIri, RdfLiteral, RdfLookupEntryPacked, RdfNameEntry, RdfQuad,
+    RdfStreamFrame, RdfStreamOptions, RdfStreamRow, RdfStreamType, RdfVersion,
     rdf_literal::LiteralKind, rdf_quad, rdf_stream_row::Row,
 };
 
@@ -16,6 +17,22 @@ const XSD_DATE_TIME: &str = "http://www.w3.org/2001/XMLSchema#dateTime";
 
 const MAX_NAME_TABLE_SIZE: u32 = 4_000;
 const MAX_DATATYPE_TABLE_SIZE: u32 = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JellyVersion {
+    V1_1,
+    V1_2,
+}
+
+impl JellyVersion {
+    pub fn parse(raw: Option<&str>) -> Option<Self> {
+        match raw.unwrap_or("1.2") {
+            "1.1" => Some(Self::V1_1),
+            "1.2" => Some(Self::V1_2),
+            _ => None,
+        }
+    }
+}
 
 enum JellyObject {
     Iri(String),
@@ -127,10 +144,48 @@ struct PreparedQuad {
     object: PreparedObject,
 }
 
-/// Row-layout Jelly-RDF 1.1 encoder. `jelly_rs` currently implements the
-/// decoder only, so this writer uses the same Jelly-RDF protobuf schema and
-/// emits protocol version 2 frames understood by `rdfjs-jelly`.
+/// Jelly-RDF encoder supporting both protocol version 2 (Jelly-RDF 1.1 row
+/// layout) and protocol version 3 (Jelly-RDF 1.2 column layout with explicit
+/// RDF Message boundaries).
 pub struct JellyNotificationEncoder {
+    version: JellyVersion,
+    row: Option<RowEncoder>,
+    column: Option<ColumnEncoder>,
+}
+
+impl JellyNotificationEncoder {
+    pub fn new(version: JellyVersion) -> Self {
+        match version {
+            JellyVersion::V1_1 => Self {
+                version,
+                row: Some(RowEncoder::new()),
+                column: None,
+            },
+            JellyVersion::V1_2 => Self {
+                version,
+                row: None,
+                column: Some(ColumnEncoder::new()),
+            },
+        }
+    }
+
+    pub fn add_notification(&mut self, notification: &Json) -> Vec<u8> {
+        match self.version {
+            JellyVersion::V1_1 => self
+                .row
+                .as_mut()
+                .expect("Jelly 1.1 encoder must be initialized")
+                .add_notification(notification),
+            JellyVersion::V1_2 => self
+                .column
+                .as_mut()
+                .expect("Jelly 1.2 encoder must be initialized")
+                .add_notification(notification),
+        }
+    }
+}
+
+struct RowEncoder {
     names: HashMap<String, u32>,
     next_name_id: u32,
     datatypes: HashMap<String, u32>,
@@ -138,8 +193,8 @@ pub struct JellyNotificationEncoder {
     first_frame: bool,
 }
 
-impl JellyNotificationEncoder {
-    pub fn new() -> Self {
+impl RowEncoder {
+    fn new() -> Self {
         Self {
             names: HashMap::new(),
             next_name_id: 1,
@@ -149,7 +204,7 @@ impl JellyNotificationEncoder {
         }
     }
 
-    pub fn add_notification(&mut self, notification: &Json) -> Vec<u8> {
+    fn add_notification(&mut self, notification: &Json) -> Vec<u8> {
         let quads = notification_to_quads(notification);
         let mut lookup_rows = Vec::new();
         let mut prepared = Vec::with_capacity(quads.len());
@@ -176,7 +231,7 @@ impl JellyNotificationEncoder {
         let mut rows = Vec::new();
         if std::mem::take(&mut self.first_frame) {
             rows.push(RdfStreamRow {
-                row: Some(Row::Options(stream_options())),
+                row: Some(Row::Options(row_stream_options())),
             });
         }
         rows.extend(lookup_rows);
@@ -241,7 +296,231 @@ impl JellyNotificationEncoder {
     }
 }
 
-fn stream_options() -> RdfStreamOptions {
+struct ColumnEncoder {
+    names: HashMap<String, u32>,
+    next_name_id: u32,
+    datatypes: HashMap<String, u32>,
+    next_datatype_id: u32,
+    first_frame: bool,
+}
+
+impl ColumnEncoder {
+    fn new() -> Self {
+        Self {
+            names: HashMap::new(),
+            next_name_id: 1,
+            datatypes: HashMap::new(),
+            next_datatype_id: 1,
+            first_frame: true,
+        }
+    }
+
+    fn add_notification(&mut self, notification: &Json) -> Vec<u8> {
+        let quads = notification_to_quads(notification);
+        let mut new_names = Vec::new();
+        let mut new_datatypes = Vec::new();
+
+        let mut subject_ids = Vec::with_capacity(quads.len());
+        let mut predicate_ids = Vec::with_capacity(quads.len());
+        let mut object_kinds = Vec::with_capacity(quads.len());
+        let mut object_name_ids = Vec::new();
+        let mut object_lex_values = Vec::new();
+        let mut object_literal_kinds = Vec::new();
+
+        for quad in &quads {
+            subject_ids.push(ensure_name(
+                &mut self.names,
+                &mut self.next_name_id,
+                &quad.subject,
+                &mut new_names,
+            ));
+            predicate_ids.push(ensure_name(
+                &mut self.names,
+                &mut self.next_name_id,
+                &quad.predicate,
+                &mut new_names,
+            ));
+            match &quad.object {
+                JellyObject::Iri(value) => {
+                    object_name_ids.push(ensure_name(
+                        &mut self.names,
+                        &mut self.next_name_id,
+                        value,
+                        &mut new_names,
+                    ));
+                    object_kinds.push(0u8);
+                }
+                JellyObject::Literal { lex, datatype } => {
+                    let datatype_id = ensure_datatype(
+                        &mut self.datatypes,
+                        &mut self.next_datatype_id,
+                        datatype,
+                        &mut new_datatypes,
+                    );
+                    object_lex_values.push(lex.clone());
+                    object_literal_kinds.push(datatype_id * 2 - 1);
+                    object_kinds.push(1u8);
+                }
+            }
+        }
+
+        let row_count = quads.len() as u32;
+        let objects = encode_object_column(
+            &object_kinds,
+            object_name_ids,
+            object_lex_values,
+            object_literal_kinds,
+        );
+        let batches = RdfColumnBatch {
+            row_count,
+            names: pack_lookup_entries(new_names),
+            prefixes: Vec::new(),
+            datatypes: pack_lookup_entries(new_datatypes),
+            namespaces: Vec::new(),
+            subjects: Some(encode_iri_column(subject_ids)),
+            predicates: Some(encode_iri_column(predicate_ids)),
+            objects: Some(objects),
+            graphs: None,
+            message_lengths: vec![row_count],
+        };
+
+        let mut rows = Vec::new();
+        if std::mem::take(&mut self.first_frame) {
+            rows.push(RdfStreamRow {
+                row: Some(Row::Options(column_stream_options())),
+            });
+        }
+
+        let frame = RdfStreamFrame {
+            rows,
+            columns: Some(batches),
+            metadata: Default::default(),
+        };
+        let mut bytes = Vec::new();
+        frame
+            .encode_length_delimited(&mut bytes)
+            .expect("encode Jelly stream frame");
+        bytes
+    }
+}
+
+fn ensure_name(
+    names: &mut HashMap<String, u32>,
+    next_id: &mut u32,
+    value: &str,
+    new_entries: &mut Vec<(u32, String)>,
+) -> u32 {
+    if let Some(id) = names.get(value) {
+        return *id;
+    }
+    let id = *next_id;
+    assert!(
+        id <= MAX_NAME_TABLE_SIZE,
+        "Jelly name lookup table exceeded its declared size"
+    );
+    *next_id += 1;
+    names.insert(value.to_string(), id);
+    new_entries.push((id, value.to_string()));
+    id
+}
+
+fn ensure_datatype(
+    datatypes: &mut HashMap<String, u32>,
+    next_id: &mut u32,
+    value: &str,
+    new_entries: &mut Vec<(u32, String)>,
+) -> u32 {
+    if let Some(id) = datatypes.get(value) {
+        return *id;
+    }
+    let id = *next_id;
+    assert!(
+        id <= MAX_DATATYPE_TABLE_SIZE,
+        "Jelly datatype lookup table exceeded its declared size"
+    );
+    *next_id += 1;
+    datatypes.insert(value.to_string(), id);
+    new_entries.push((id, value.to_string()));
+    id
+}
+
+fn pack_lookup_entries(entries: Vec<(u32, String)>) -> Vec<RdfLookupEntryPacked> {
+    let mut packed: Vec<RdfLookupEntryPacked> = Vec::new();
+    for (id, value) in entries {
+        if let Some(last) = packed.last_mut() {
+            if last.id + last.values.len() as u32 == id {
+                last.values.push(value);
+                continue;
+            }
+        }
+        packed.push(RdfLookupEntryPacked {
+            id,
+            values: vec![value],
+        });
+    }
+    packed
+}
+
+fn encode_iri_column(name_ids: Vec<u32>) -> RdfColumn {
+    RdfColumn {
+        kinds: Vec::new(),
+        layouts: Vec::new(),
+        name_ids,
+        prefix_ids: Vec::new(),
+        lex_values: Vec::new(),
+        literal_kinds: Vec::new(),
+        langtags: Vec::new(),
+        langtag_directions: Vec::new(),
+        bnodes: Vec::new(),
+        triple_terms: Vec::new(),
+    }
+}
+
+fn encode_object_column(
+    kinds_per_cell: &[u8],
+    name_ids: Vec<u32>,
+    lex_values: Vec<String>,
+    literal_kinds_per_literal: Vec<u32>,
+) -> RdfColumn {
+    let mixed = !name_ids.is_empty() && !lex_values.is_empty();
+    let kinds = if mixed {
+        let mut bytes = vec![0u8; kinds_per_cell.len().div_ceil(4)];
+        for (index, kind) in kinds_per_cell.iter().enumerate() {
+            bytes[index >> 2] |= kind << (2 * (index & 3));
+        }
+        bytes
+    } else {
+        Vec::new()
+    };
+
+    let literal_kinds = if literal_kinds_per_literal.is_empty()
+        || literal_kinds_per_literal.iter().all(|value| *value == 0)
+    {
+        Vec::new()
+    } else if literal_kinds_per_literal
+        .iter()
+        .all(|value| *value == literal_kinds_per_literal[0])
+    {
+        vec![literal_kinds_per_literal[0]]
+    } else {
+        literal_kinds_per_literal
+    };
+
+    RdfColumn {
+        kinds,
+        layouts: Vec::new(),
+        name_ids,
+        prefix_ids: Vec::new(),
+        lex_values,
+        literal_kinds,
+        langtags: Vec::new(),
+        langtag_directions: Vec::new(),
+        bnodes: Vec::new(),
+        triple_terms: Vec::new(),
+    }
+}
+
+fn row_stream_options() -> RdfStreamOptions {
     RdfStreamOptions {
         stream_name: "lws-notifications".to_string(),
         physical_type: PhysicalStreamType::Quads as i32,
@@ -254,6 +533,22 @@ fn stream_options() -> RdfStreamOptions {
         max_datatype_table_size: MAX_DATATYPE_TABLE_SIZE,
         logical_type: LogicalStreamType::FlatQuads as i32,
         version: 2,
+    }
+}
+
+fn column_stream_options() -> RdfStreamOptions {
+    RdfStreamOptions {
+        stream_name: "lws-notifications".to_string(),
+        physical_type: PhysicalStreamType::Quads as i32,
+        generalized_statements: false,
+        rdf_star: false,
+        stream_type: RdfStreamType::Messages as i32,
+        rdf_version: RdfVersion::RdfVersion12 as i32,
+        max_name_table_size: MAX_NAME_TABLE_SIZE,
+        max_prefix_table_size: 0,
+        max_datatype_table_size: MAX_DATATYPE_TABLE_SIZE,
+        logical_type: 0,
+        version: 3,
     }
 }
 

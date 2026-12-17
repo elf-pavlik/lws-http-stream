@@ -18,6 +18,7 @@ golem-rust = { version = "3.0.0", features = ["export_golem_agentic"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cbor-ld = { git = "https://github.com/spruceid/cbor-ld", rev = "18b8219e37baede9cfd40599a367facd06dd20f1", default-features = false }
+iref = "3.2"
 json-ld = "0.21.1"
 ciborium = "0.2"
 prost = "0.14"

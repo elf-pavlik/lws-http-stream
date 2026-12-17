@@ -154,9 +154,9 @@ export default function App() {
         <p class="lede">
           Start all three HTTP streams to carry the same ordered LWS notifications:
           compact NDJSON, an RFC 8742 CBOR Sequence carrying CBOR-LD with an inline
-          @context, and a length-delimited Jelly-RDF stream (1.2 by default on the Hono
-          backends, with a 1.1/1.2 toggle; Golem writes 1.1 only). The NDJSON toggle
-          switches between link-only and inline @context. The CBOR-LD toggle compares
+          @context, and a length-delimited Jelly-RDF stream (1.2 by default, with a
+          1.1/1.2 toggle). The NDJSON toggle switches between link-only and inline
+          @context. The CBOR-LD toggle compares
           the default CBOR-LD registry entry with a custom compression table that codes
           the context URLs and notification type terms. Every byte shown below comes from
           the actual response bodies. Stop aborts all three response streams, and a
@@ -207,8 +207,7 @@ export default function App() {
           Stop is available only while a stream is connecting or running; it aborts every
           fetch so the server-side producers stop. Toggling NDJSON @context, the CBOR-LD
           custom table, or the Jelly-RDF version while streams are running reopens all
-          three with the new mode, keeping the comparison aligned. Golem currently writes
-          Jelly-RDF 1.1 only, so its Jelly version toggle is disabled.
+          three with the new mode, keeping the comparison aligned.
         </p>
       </section>
 
@@ -277,9 +276,9 @@ export default function App() {
           are decoded from varint length-prefixed Protobuf frames using their explicit RDF
           Message boundaries. The CBOR-LD stream always inlines @context and uses either the
           default registry entry or the custom compression table with context URL and
-          notification type-term codes; Jelly-RDF can switch between 1.2 and 1.1 on Hono
-          backends. NDJSON switches between link-only and inline @context. Both reduction
-          figures use NDJSON as the baseline:{' '}
+          notification type-term codes; Jelly-RDF switches between 1.2 and 1.1. NDJSON
+          switches between link-only and inline @context. Both reduction figures use
+          NDJSON as the baseline:{' '}
           <code>100 × (NDJSON bytes − CBOR-LD bytes) / NDJSON bytes</code>{' '}
           and <code>100 × (NDJSON bytes − Jelly bytes) / NDJSON bytes</code>. HTTP headers, the
           context document, and transport compression are excluded.

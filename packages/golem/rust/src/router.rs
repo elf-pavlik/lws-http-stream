@@ -1,7 +1,8 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use crate::jelly::JellyNotificationEncoder;
+use crate::jelly::{JellyNotificationEncoder, JellyVersion};
 use golem_rust::agentic::{
     AgentStream, Config, Header, HttpRequest, HttpResponse, HttpRouter, spawn_local,
 };
@@ -20,7 +21,11 @@ const DEFAULT_INTERVAL_MS: u64 = 250;
 const MAX_COUNT: u64 = 100;
 const MAX_INTERVAL_MS: u64 = 5_000;
 const LWS_CONTEXT_PATH: &str = "/contexts/lws-notifications-v1.jsonld";
+const LWS_CONTEXT_URL: &str = "https://www.w3.org/ns/lws/v1";
+const ACTIVITYSTREAMS_CONTEXT_URL: &str = "https://www.w3.org/ns/activitystreams";
 const JSON_LD_CONTEXT_REL: &str = "http://www.w3.org/ns/json-ld#context";
+const CBORLD_DEFAULT_REGISTRY_ENTRY_ID: u64 = 1;
+const CBORLD_CUSTOM_REGISTRY_ENTRY_ID: u64 = 1000;
 
 fn notifications() -> &'static [Json] {
     static NOTIFICATIONS: OnceLock<Vec<Json>> = OnceLock::new();
@@ -70,16 +75,67 @@ fn encode_plain_cbor(notification: &Json) -> Vec<u8> {
     bytes
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CborLdMode {
+    Default,
+    Custom,
+}
+
+impl CborLdMode {
+    fn registry_entry_id(self) -> u64 {
+        match self {
+            Self::Default => CBORLD_DEFAULT_REGISTRY_ENTRY_ID,
+            Self::Custom => CBORLD_CUSTOM_REGISTRY_ENTRY_ID,
+        }
+    }
+}
+
+fn custom_cbor_ld_tables() -> cbor_ld::Tables {
+    let mut context = cbor_ld::ContextTable::default();
+    context.insert(
+        LWS_CONTEXT_URL
+            .parse()
+            .expect("LWS context URL must be a valid IRI reference"),
+        1,
+    );
+    context.insert(
+        ACTIVITYSTREAMS_CONTEXT_URL
+            .parse()
+            .expect("ActivityStreams context URL must be a valid IRI reference"),
+        2,
+    );
+    cbor_ld::Tables {
+        context,
+        types: Default::default(),
+    }
+}
+
 async fn encode_cbor_ld(
     notification: &Json,
     loader: &EmbeddedContextLoader,
+    mode: CborLdMode,
 ) -> Result<Vec<u8>, cbor_ld::EncodeError> {
     let payload = inline_notification(notification);
     let source = serde_json::to_string(&payload).expect("serialize JSON-LD notification");
     let json_ld_document: JsonLdValue = source
         .parse()
         .expect("parse JSON-LD notification for CBOR-LD");
-    cbor_ld::encode_to_bytes(&json_ld_document, loader).await
+    let tables = match mode {
+        CborLdMode::Default => cbor_ld::Tables::default(),
+        CborLdMode::Custom => custom_cbor_ld_tables(),
+    };
+    let mut encoder = cbor_ld::Encoder::new(loader, cbor_ld::Codecs::default(), Cow::Owned(tables));
+    let compressed = encoder.encode(&json_ld_document).await?;
+    let envelope = cbor_ld::CborValue::Tag(
+        51_997,
+        Box::new(cbor_ld::CborValue::Array(vec![
+            cbor_ld::CborValue::Integer(mode.registry_entry_id().into()),
+            compressed,
+        ])),
+    );
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&envelope, &mut bytes).expect("encode CBOR-LD envelope");
+    Ok(bytes)
 }
 
 /// Context documents are embedded from the same cache the Node server uses.
@@ -288,6 +344,14 @@ fn parse_context_mode(raw: Option<&str>) -> Option<ContextMode> {
     }
 }
 
+fn parse_cborld_mode(raw: Option<&str>) -> Option<CborLdMode> {
+    match raw.unwrap_or("default") {
+        "default" => Some(CborLdMode::Default),
+        "custom" => Some(CborLdMode::Custom),
+        _ => None,
+    }
+}
+
 fn header(name: &str, value: &str) -> Header {
     Header {
         name: name.to_string(),
@@ -341,6 +405,30 @@ fn invalid_context_mode() -> HttpResponse {
     )
 }
 
+fn invalid_cborld_mode() -> HttpResponse {
+    json_response(
+        400,
+        json!({
+            "error": "invalid_query",
+            "parameter": "cborld",
+            "message": "\"cborld\" must be \"default\" or \"custom\".",
+            "allowed": ["default", "custom"],
+        }),
+    )
+}
+
+fn invalid_jelly_version() -> HttpResponse {
+    json_response(
+        400,
+        json!({
+            "error": "invalid_query",
+            "parameter": "jellyVersion",
+            "message": "\"jellyVersion\" must be \"1.1\" or \"1.2\".",
+            "allowed": ["1.1", "1.2"],
+        }),
+    )
+}
+
 fn not_found() -> HttpResponse {
     json_response(
         404,
@@ -367,8 +455,8 @@ async fn sleep_ms(milliseconds: u64) {
 enum StreamMode {
     Ndjson { inline_context: bool },
     CborPlain,
-    CborLd,
-    Jelly,
+    CborLd { mode: CborLdMode },
+    Jelly { version: JellyVersion },
 }
 
 fn notification_stream(
@@ -379,7 +467,10 @@ fn notification_stream(
 ) -> AgentStream<Vec<u8>> {
     let (mut writer, stream) = AgentStream::new();
     let notifications = notifications();
-    let mut jelly_encoder = matches!(&mode, StreamMode::Jelly).then(JellyNotificationEncoder::new);
+    let mut jelly_encoder = match &mode {
+        StreamMode::Jelly { version } => Some(JellyNotificationEncoder::new(*version)),
+        _ => None,
+    };
 
     spawn_local(async move {
         let mut index: u64 = 0;
@@ -395,14 +486,16 @@ fn notification_stream(
                     encode_ndjson(notification, *inline_context)
                 }
                 StreamMode::CborPlain => encode_plain_cbor(notification),
-                StreamMode::CborLd => match encode_cbor_ld(notification, loader.as_ref()).await {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        log::error!("CBOR-LD encoding failed: {error}");
-                        break;
+                StreamMode::CborLd { mode } => {
+                    match encode_cbor_ld(notification, loader.as_ref(), *mode).await {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            log::error!("CBOR-LD encoding failed: {error}");
+                            break;
+                        }
                     }
-                },
-                StreamMode::Jelly => jelly_encoder
+                }
+                StreamMode::Jelly { .. } => jelly_encoder
                     .as_mut()
                     .expect("Jelly encoder must be initialized")
                     .add_notification(notification),
@@ -455,6 +548,22 @@ fn notifications_response(
             None => return invalid_context_mode(),
         }
     };
+    let cborld_mode = if matches!(representation, Representation::CborSeq) {
+        match parse_cborld_mode(query_param(request, "cborld")) {
+            Some(mode) => Some(mode),
+            None => return invalid_cborld_mode(),
+        }
+    } else {
+        None
+    };
+    let jelly_version = if is_jelly {
+        match JellyVersion::parse(query_param(request, "jellyVersion")) {
+            Some(version) => Some(version),
+            None => return invalid_jelly_version(),
+        }
+    } else {
+        None
+    };
 
     let (content_type, mode) = match representation {
         Representation::Ndjson => (
@@ -466,12 +575,19 @@ fn notifications_response(
         Representation::CborSeq => (
             CBOR_SEQ_MEDIA_TYPE,
             if context_mode.is_inline() {
-                StreamMode::CborLd
+                StreamMode::CborLd {
+                    mode: cborld_mode.unwrap_or(CborLdMode::Default),
+                }
             } else {
                 StreamMode::CborPlain
             },
         ),
-        Representation::Jelly => (JELLY_MEDIA_TYPE, StreamMode::Jelly),
+        Representation::Jelly => (
+            JELLY_MEDIA_TYPE,
+            StreamMode::Jelly {
+                version: jelly_version.unwrap_or(JellyVersion::V1_2),
+            },
+        ),
         Representation::Unknown => unreachable!(),
     };
 
@@ -505,6 +621,14 @@ fn health_response() -> HttpResponse {
             "defaultRepresentation": "ndjson",
             "contextModes": ["link", "inline"],
             "defaultContextMode": "link",
+            "cborldModes": ["default", "custom"],
+            "defaultCborLdMode": "default",
+            "cborldRegistryEntryIds": {
+                "default": CBORLD_DEFAULT_REGISTRY_ENTRY_ID,
+                "custom": CBORLD_CUSTOM_REGISTRY_ENTRY_ID,
+            },
+            "jellyVersions": ["1.1", "1.2"],
+            "defaultJellyVersion": "1.2",
             "cborLd": true,
             "jelly": true,
         }),

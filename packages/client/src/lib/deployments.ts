@@ -52,8 +52,8 @@ export const GOLEM_DEPLOYMENTS: readonly Deployment[] = [
     label: 'Golem',
     baseUrl: 'https://lws-http-stream.apps.golem.cloud',
     description: 'Rust HTTP router on Golem Cloud (WebAssembly)',
-    jellyVersion: '1.1',
-    jellyVersions: ['1.1'],
+    jellyVersion: '1.2',
+    jellyVersions: ['1.1', '1.2'],
   },
 ];
 

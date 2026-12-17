@@ -48,18 +48,16 @@ describe('deployment detection', () => {
 });
 
 describe('deployment Jelly versions', () => {
-  it('defaults to 1.2 on Hono backends and 1.1 on Golem', () => {
-    expect(deploymentById('local').jellyVersion).toBe('1.2');
-    expect(deploymentById('cloudflare').jellyVersion).toBe('1.2');
-    expect(deploymentById('vercel').jellyVersion).toBe('1.2');
-    expect(deploymentById('golem').jellyVersion).toBe('1.1');
+  it('defaults to 1.2 on every backend', () => {
+    for (const id of ['local', 'cloudflare', 'vercel', 'golem'] as const) {
+      expect(deploymentById(id).jellyVersion).toBe('1.2');
+    }
   });
 
-  it('supports both Jelly versions on Hono and only 1.1 on Golem', () => {
-    for (const id of ['local', 'cloudflare', 'vercel'] as const) {
+  it('supports both Jelly versions on every backend', () => {
+    for (const id of ['local', 'cloudflare', 'vercel', 'golem'] as const) {
       expect(deploymentById(id).jellyVersions).toEqual(['1.1', '1.2']);
     }
-    expect(deploymentById('golem').jellyVersions).toEqual(['1.1']);
   });
 });
 
